@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Secret scan from STANDARDS section 5 over full git history, plus scan-identity.
+# Run once more just before H6 (making the repo public).
+#
+# Scope: ALL refs, including merge commit diffs. An unmerged branch becomes public history
+# when it is merged or pushed, so a secret there must be caught before the repo
+# goes public. The cost is that dummy keys on unmerged branches are reached, so
+# they are allowlisted by exact value in .gitleaks.toml.
+#
+# Run on a clean checkout: uncommitted board files can make scan-identity fail.
+# Output is redacted (--redact) and no report file is written.
+set -uo pipefail
+top=$(git rev-parse --show-toplevel) || exit 2
+cd "$top"
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo 'scan-history: gitleaks not found on PATH' >&2
+  exit 2
+fi
+gitleaks version
+gitleaks git --config "$top/.gitleaks.toml" --log-opts="--all --full-history -m" --redact --no-banner --no-color --verbose .
+leaks_rc=$?
+"$top/scripts/scan-identity"
+identity_rc=$?
+if [ "$leaks_rc" -eq 0 ]; then
+  echo 'scan-history: gitleaks clean' >&2
+else
+  echo 'scan-history: gitleaks FAILED' >&2
+fi
+if [ "$identity_rc" -eq 0 ]; then
+  echo 'scan-history: scan-identity clean' >&2
+else
+  echo 'scan-history: scan-identity FAILED' >&2
+fi
+if [ "$leaks_rc" -eq 0 ] && [ "$identity_rc" -eq 0 ]; then
+  exit 0
+fi
+exit 1
