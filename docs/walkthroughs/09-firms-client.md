@@ -15,7 +15,7 @@
   - `fetch_source_day(key, source, day, bbox, opener)` fetches one UTC day of one named source and validates the CSV.
   - `fetch_day(key, sensor, day, bbox, opener, *, availability)` routes then calls `fetch_source_day`.
   - `FirmsBody` is a frozen dataclass: `body` (raw bytes), `source`, `product` (`NRT` or `SP`), `url_redacted` and `transactions`.
-  - Errors: `FirmsAuthError`, `FirmsRateLimited`, `FirmsRequestError`, `FirmsResponseError`, `FirmsTruncatedError` and `FirmsUnavailableError`, all subclasses of `FirmsError`. Anything unclassified stays a `FetchError`.
+  - Errors: `FirmsAuthError`, `FirmsRateLimited`, `FirmsRequestError`, `FirmsResponseError`, `FirmsTruncatedError` and `FirmsUnavailableError`, all subclasses of `FirmsError`. Any HTTP 401 or 403 whose body matches no known FIRMS text is a `FirmsAuthError`; any other unclassified failure stays a `FetchError`.
 - Transaction cost is computed locally as `ceil(tiles * weight * day_range)`, where a tile is 60 by 60 degrees, VIIRS weight is 2 and MODIS weight is 0.5. For the WA box that is one tile, so a VIIRS day costs 2 and a MODIS day costs 1.
 - Deviations from the story text: `fetch_day` takes a keyword argument `availability`, because routing needs it. `fetch_source_day` is an addition, so the live test can fetch one named source without calling availability.
 
@@ -23,7 +23,7 @@
 
 SP and NRT are separate sources on FIRMS, and nothing on FIRMS's side replaces NRT with SP once SP arrives. The client therefore picks the source per sensor and day from data_availability, SP first. Replacing NRT rows with SP rows in storage is the job of S11 and S36. The archived pipeline kept the first row seen for a hotspot, which left NRT rows in place after SP existed. This client does not repeat that, because it does no merging at all.
 
-FIRMS reports errors in two ways: as HTTP 400 or 401 with a plain-text body, and as HTTP 200 with a plain-text body. The client classifies both by body text, and still requires the first line of a good body to be a CSV header with `latitude` and `longitude`. A 200 body that is neither is a `FirmsResponseError`.
+FIRMS reports errors in two ways: as HTTP 400 or 401 with a plain-text body, and as HTTP 200 with a plain-text body. The client classifies by body text first. After that, an HTTP 429 is `FirmsRateLimited`, and an HTTP 401 or 403 is `FirmsAuthError` whatever its body, including an empty or unrecognised one. It still requires the first line of a good 200 body to be a CSV header with `latitude` and `longitude`. A 200 body that is neither is a `FirmsResponseError`.
 
 A rejected key is never retried. Retrying only adds failed requests against the account, so the auth error is raised on the first response.
 
@@ -100,4 +100,4 @@ Unavailable means no source covers the sensor on that day in the availability ta
 
 ### Why does an unclassified FetchError propagate?
 
-A 500 after the retries, a timeout or an unexpected 4xx has no FIRMS meaning the client can name. Wrapping it in a FIRMS error type would claim more than is known, so the original `FetchError` is raised with its redacted message and status.
+A 401 or 403 never reaches this case: after text classification and the 429 rule it is raised as `FirmsAuthError` whatever its body. What propagates is a 500 after the retries, a timeout, or any other unclassified 4xx (for example a 404), which have no FIRMS meaning the client can name. Wrapping them in a FIRMS error type would claim more than is known, so the original `FetchError` is raised with its redacted message and status.
