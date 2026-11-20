@@ -331,7 +331,7 @@ def _is_availability_text(text: str) -> bool:
 def _get_text(
     url: str,
     key: str,
-    opener: Opener,
+    opener: Opener | None,
     sleep: Callable[[float], None],
     *,
     is_expected: Callable[[str], bool],
@@ -353,6 +353,10 @@ def _get_text(
             raise classified from None
         if exc.status == 429:
             raise FirmsRateLimited(str(exc)) from None
+        # An HTTP 401 or 403 is an auth rejection even with an empty or
+        # unrecognised body.
+        if exc.status in (401, 403):
+            raise FirmsAuthError(str(exc).replace(key, _MASK)) from None
         raise
     text = raw.decode("utf-8", errors="replace").removeprefix("\ufeff")
     if not is_expected(text):
@@ -368,13 +372,16 @@ def _get_text(
 
 def availability(
     key: str,
-    opener: Opener,
+    opener: Opener | None,
     cache_dir: Path,
     *,
     clock: Callable[[], date] = utc_today,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Availability:
-    """Fetch the data availability table, cached once per UTC day."""
+    """Fetch the data availability table, cached once per UTC day.
+
+    An opener of None means the real urlopen.
+    """
     _check_key(key)
     url = f"{_AVAILABILITY_URL}/{key}/ALL"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -425,15 +432,18 @@ def fetch_source_day(
     source: str,
     day: date,
     bbox: Bbox,
-    opener: Opener,
+    opener: Opener | None,
     *,
     sleep: Callable[[float], None] = time.sleep,
 ) -> FirmsBody:
     """Fetch one UTC day of one FIRMS source and check the CSV is whole.
 
+    An opener of None means the real urlopen.
+
     Raises:
         FirmsAuthError, FirmsRequestError, FirmsRateLimited: FIRMS rejected the
-            request, in an HTTP error or a 200 plain-text body.
+            request, in an HTTP error or a 200 plain-text body. FirmsAuthError
+            also covers any HTTP 401 or 403 with an empty or unrecognised body.
         FirmsResponseError: The body is not a CSV (including an empty body).
         FirmsTruncatedError: The body is cut short or a row did not parse.
         FirmsSchemaError, FirmsRowError: The CSV does not match the source.
@@ -474,7 +484,7 @@ def fetch_day(
     sensor: str,
     day: date,
     bbox: Bbox,
-    opener: Opener,
+    opener: Opener | None,
     *,
     availability: Availability,
     sleep: Callable[[float], None] = time.sleep,
