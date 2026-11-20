@@ -16,3 +16,7 @@ __pycache__/
 
 # macOS
 .DS_Store
+.agents/shousper-stories/local/
+
+.worktrees/
+.agents/shousper-stories/local/
