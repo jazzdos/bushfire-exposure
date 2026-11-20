@@ -34,4 +34,7 @@ CLI: package `src/fire_exposure/cli/`. `cli/__init__.py` builds the Typer app, e
 
 ## Implementation Notes
 
+- 2026-11-20T07:22:18.605Z: Decision 2026-11-20 (Jarrod approved st-c012 option (a)): the stock PostGIS image has no EPSG:9473 row, so 0001_base.sql inserts it idempotently (INSERT INTO spatial_ref_sys ... ON CONFLICT (srid) DO NOTHING, auth_name 'EPSG', auth_srid 9473, srtext and proj4text from PROJ) before the DO block that raises if 9473 is missing, and asserts ST_Transform of a WA point to 9473 succeeds. Reuse the exact row st-c012 registers so the test fixture and the migration agree.
+- 2026-11-20T07:37:47.511Z: Hand-off from st-c012: the db_dsn fixture in tests/conftest.py pre-registers SRID 9473 (INSERT ... ON CONFLICT (srid) DO NOTHING) in every test database. 0001_base.sql must copy the literals EPSG_9473_SRTEXT and EPSG_9473_PROJ4TEXT from tests/conftest.py into its own insert, because a SQL file cannot import them. The fixture's row would mask a migration that omits the insert, so the 0001 test must run on a database without it (for example a fixture option that skips registration) and assert the row exists after migrate.
+
 ## Questions

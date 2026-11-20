@@ -3,11 +3,12 @@ id: st-1380
 title: Backfill and heat mask (M5)
 type: epic
 priority: P1
-depends_on: []
+depends_on: [st-06f9, st-a4a6, st-dcd8]
 touches: []
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20
+parked_complexity: routine
 ---
 ## Description
 
@@ -19,4 +20,8 @@ Board conventions are in epic E0 and AGENTS.md; deployment rules in epic E4.
 
 ## Implementation Notes
 
+- 2026-11-20T07:22:26.174Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-06f9,st-a4a6,st-dcd8), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+
 ## Questions
+
+- 2026-11-20T05:24:49.565Z: Epic st-1380 (Backfill and heat mask (M5)) has no work of its own and no acceptance criteria; it is complete only when its 3 child stories are done (todo: st-06f9, st-a4a6, st-dcd8). The loop offers it as a ready story, so it is parked rather than closed with an empty commit, which would mark the milestone done early. Options: (a) you mark it done yourself once every child is done; (b) a worker closes it with `story done --allow-empty` after the last child merges; (c) something else. Which one?

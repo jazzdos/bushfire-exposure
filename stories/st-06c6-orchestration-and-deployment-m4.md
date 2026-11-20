@@ -3,11 +3,12 @@ id: st-06c6
 title: Orchestration and deployment (M4)
 type: epic
 priority: P1
-depends_on: []
+depends_on: [st-0be7, st-20e4, st-2870, st-445e, st-591e, st-66d1, st-83f8, st-b2da]
 touches: []
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20
+parked_complexity: routine
 ---
 ## Description
 
@@ -30,4 +31,8 @@ Board conventions are in epic E0 and AGENTS.md.
 
 ## Implementation Notes
 
+- 2026-11-20T07:22:25.473Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-0be7,st-20e4,st-2870,st-445e,st-591e,st-66d1,st-83f8,st-b2da), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+
 ## Questions
+
+- 2026-11-20T05:24:49.370Z: Epic st-06c6 (Orchestration and deployment (M4)) has no work of its own and no acceptance criteria; it is complete only when its 8 child stories are done (todo: st-0be7, st-20e4, st-2870, st-445e, st-591e, st-66d1, st-83f8, st-b2da). The loop offers it as a ready story, so it is parked rather than closed with an empty commit, which would mark the milestone done early. Options: (a) you mark it done yourself once every child is done; (b) a worker closes it with `story done --allow-empty` after the last child merges; (c) something else. Which one?

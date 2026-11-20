@@ -3,11 +3,12 @@ id: st-dde4
 title: FIRMS hotspots (M1)
 type: epic
 priority: P1
-depends_on: []
+depends_on: [st-5d9c, st-7f84, st-c264, st-c36a, st-c3de, st-f743]
 touches: []
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20
+parked_complexity: routine
 ---
 ## Description
 
@@ -31,4 +32,8 @@ Board conventions are in epic E0 and, once S02 lands, in AGENTS.md.
 
 ## Implementation Notes
 
+- 2026-11-20T07:22:27.338Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-5d9c,st-7f84,st-c264,st-c36a,st-c3de,st-f743), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+
 ## Questions
+
+- 2026-11-20T05:24:49.878Z: Epic st-dde4 (FIRMS hotspots (M1)) has no work of its own and no acceptance criteria; it is complete only when its 6 child stories are done (in-review: st-5d9c, st-c264; todo: st-7f84, st-c36a, st-c3de, st-f743). The loop offers it as a ready story, so it is parked rather than closed with an empty commit, which would mark the milestone done early. Options: (a) you mark it done yourself once every child is done; (b) a worker closes it with `story done --allow-empty` after the last child merges; (c) something else. Which one?

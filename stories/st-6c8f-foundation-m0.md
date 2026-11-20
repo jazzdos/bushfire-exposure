@@ -3,11 +3,12 @@ id: st-6c8f
 title: Foundation (M0)
 type: epic
 priority: P0
-depends_on: []
+depends_on: [st-18e2, st-3b45, st-3b60, st-a950, st-c012]
 touches: []
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20
+parked_complexity: routine
 ---
 ## Description
 
@@ -40,4 +41,8 @@ Human steps (not stories; a story that needs one that is not done is parked with
 
 ## Implementation Notes
 
+- 2026-11-20T07:22:26.465Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-18e2,st-3b45,st-3b60,st-a950,st-c012), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+
 ## Questions
+
+- 2026-11-20T05:24:49.647Z: Epic st-6c8f (Foundation (M0)) has no work of its own and no acceptance criteria; it is complete only when its 5 child stories are done (in-review: st-3b60, st-a950; blocked: st-c012; todo: st-18e2, st-3b45). The loop offers it as a ready story, so it is parked rather than closed with an empty commit, which would mark the milestone done early. Options: (a) you mark it done yourself once every child is done; (b) a worker closes it with `story done --allow-empty` after the last child merges; (c) something else. Which one?
