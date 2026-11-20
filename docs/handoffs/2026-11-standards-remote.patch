@@ -1,0 +1,42 @@
+From ef85c105124aa772cf1a96aefbb60ba278f50e6f Mon Sep 17 00:00:00 2001
+From: jazzdos <33918812+jazzdos@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 12:00:00 +0800
+Subject: [PATCH] docs: record fire-exposure remote
+
+The fire-exposure repo was pushed to the private GitHub repo
+github:jazzdos/bushfire-exposure on 2026-11-20. This updates the Remote
+cell in inventory/projects.md and drops the now-false "Remote not yet
+created." note from the same row. The CHANGELOG entry records it (the
+inventory-only precedent is the rl-tba entry).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01FNRugQgMJf82DoQFdPigXk
+---
+ CHANGELOG.md          | 4 ++++
+ inventory/projects.md | 2 +-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3d39d7e..52538f4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Changelog
+ 
++## 2026-11-20 fire-exposure remote recorded
++
++- The `fire-exposure` row in `inventory/projects.md` now records the Remote as `github:jazzdos/bushfire-exposure` (previously `none yet`) and its Notes cell drops `Remote not yet created.`; the repo was pushed to a new private GitHub repo on 2026-11-20. Inventory-only change, no STANDARDS.md edit; section 11 requires the inventory to change with a remote, and this patch does so in one commit. Prepared as a patch by story st-ff7c of the bushfire-exposure repo for Jarrod to apply.
++
+ ## 2026-11-20 fire-exposure codename registered
+ 
+ - STANDARDS.md section 4 registry gains the `fire-exposure` row (bushfire-exposure, daily count of WA buildings exposed to active fire by postcode, primary device lux) and `inventory/projects.md` gains the matching row, with line 1 now `updated: 2026-11-20`, in one commit as section 11 requires; `bushfire` stays with sw-wa-bushfire-pipeline. Prepared as a patch by story st-3b60 of the bushfire-exposure repo for Jarrod to apply.
+diff --git a/inventory/projects.md b/inventory/projects.md
+index ea652eb..04e582f 100644
+--- a/inventory/projects.md
++++ b/inventory/projects.md
+@@ -37,4 +37,4 @@ gap is intentional, not an oversight.
+ | accu-tracker | research-code | active | lux, luminosity | lux: ~/Documents/accu-tracker; luminosity: ~/projects/accu-tracker (cloned 2026-11-01) | github:jazzdos/accu-tracker | ~/data/accu-tracker | ? | Spike test of geospatial-framework on a greenfield repo: monthly CER ACCU register snapshots as a type-2 history in dbt on DuckDB, data.gov.au project areas (EPSG:7844 stored, EPSG:3577 measured), Sentinel-2 NDVI trends for WA plantings. Scaffolded 2026-10-29 from the framework template; design docs/plans/2026-10-29-design.md; framework findings in docs/research/framework-findings.md. Stage 2 (schedule, hosting, dashboard) is a separate epic. |
+ | swan-wetland | research-code | active | lux | lux: ~/Documents/swan-wetland-change | github:jazzdos/swan-wetland-change (public since 2026-11-16) | none under ~/data: reference layers sit in the repo's untracked data/external/, and published outputs in the project's public-read S3 bucket | 2026-11-06 | Created 2026-10-29 from kit:brainstorming; design doc docs/plans/2026-10-29-swan-wetland-change-design.md; story board (merge local, four gates: ruff check, ruff format, mypy, pytest). A daily pipeline and a weekly verify run on GitHub Actions with OIDC to AWS; the output bucket is public-read under the project's ADR 0016 (applied 2026-11-16). Last handoff docs/handoffs/2026-11-06-milestone-2.md. Codename and rows added 2026-11-16 on Jarrod's approval. The data path deviates from ~/data/<codename>. |
+ | margarine | research-code | active | lux | lux: ~/Documents/margarine | none yet | none yet | 2026-11-18 | Created 2026-11-18 from kit:brainstorming, which is still open (design not yet approved). Learning webstore for an original brand on a Shopify development store; Claude builds each piece, then walks Jarrod through it. The profile's Python toolchain does not apply (the repo's ADR 0001). Butter Goods findings in docs/research/2026-11-18-butter-goods-storefront.md. Shopify Partner account, development store and GitHub remote are pending Jarrod. |
+-| fire-exposure | research-code | active | lux | lux: ~/Documents/bushfire-exposure | none yet | lux: ~/data/fire-exposure; luminosity: /mnt/data/fire-exposure from M4 | ? | Created 2026-11-20 from kit:brainstorming; design doc docs/plans/2026-11-20-bushfire-exposure-design.md in the repo. Folder name is bushfire-exposure; codename is fire-exposure, because `bushfire` belongs to sw-wa-bushfire-pipeline. Daily count of WA buildings exposed to active fire by postcode from NASA FIRMS, OSM buildings and ABS 2021 data in PostGIS with Dagster; Python with uv. Remote not yet created. Data root ~/data/fire-exposure on lux and /mnt/data/fire-exposure on luminosity from M4. |
++| fire-exposure | research-code | active | lux | lux: ~/Documents/bushfire-exposure | github:jazzdos/bushfire-exposure | lux: ~/data/fire-exposure; luminosity: /mnt/data/fire-exposure from M4 | ? | Created 2026-11-20 from kit:brainstorming; design doc docs/plans/2026-11-20-bushfire-exposure-design.md in the repo. Folder name is bushfire-exposure; codename is fire-exposure, because `bushfire` belongs to sw-wa-bushfire-pipeline. Daily count of WA buildings exposed to active fire by postcode from NASA FIRMS, OSM buildings and ABS 2021 data in PostGIS with Dagster; Python with uv. Data root ~/data/fire-exposure on lux and /mnt/data/fire-exposure on luminosity from M4. |
