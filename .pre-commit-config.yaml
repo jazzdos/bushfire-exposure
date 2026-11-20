@@ -1,0 +1,13 @@
+# Secret scan on every commit. STANDARDS section 5.
+# gitleaks-system runs the gitleaks binary already on PATH (8.30.1 on lux) so the
+# hook and scripts/scan-history use the same binary and rules; no Go toolchain is
+# needed. rev pins the hook definition to the release matching that binary. The
+# rules and the exact-value allowlist live in .gitleaks.toml.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks-system
+        # The upstream entry takes no file arguments; without this pre-commit
+        # appends staged filenames and gitleaks exits with "accepts at most 1 arg".
+        pass_filenames: false

@@ -1,0 +1,24 @@
+title = "fire-exposure gitleaks config"
+
+[extend]
+useDefault = true
+
+# Exact, anchored values only. No path, commit or stopword exclusions.
+
+[[allowlists]]
+description = "Dummy MAP_KEY in tests/test_http.py"
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef0123456789abcdef$''']
+
+[[allowlists]]
+description = "Dummy key in story/st-7f84 tests/test_firms_client.py (precautionary, not flagged by default rules today)"
+regexTarget = "secret"
+regexes = ['''^FAKEKEY0123456789$''']
+
+[[allowlists]]
+description = "GitHub and Anthropic noreply addresses"
+regexTarget = "match"
+regexes = [
+  '''^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$''',
+  '''^noreply@anthropic\.com$''',
+]
