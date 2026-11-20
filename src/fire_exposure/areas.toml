@@ -1,0 +1,19 @@
+# National coverage is a new [areas.<key>] entry here, not a code change.
+# `from` and `until` on a sensor are inclusive UTC dates.
+[areas.wa]
+abs_state_code = "5"
+
+[areas.wa.bbox]
+west = 112.5
+south = -35.5
+east = 129.1
+north = -13.5
+
+[areas.wa.sensors.VIIRS_SNPP]
+until = 2026-11-02
+
+[areas.wa.sensors.VIIRS_NOAA20]
+
+[areas.wa.sensors.VIIRS_NOAA21]
+
+[areas.wa.sensors.MODIS]
