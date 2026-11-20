@@ -580,6 +580,93 @@ def test_fetch_day_404_propagates_fetch_error() -> None:
     assert FAKE_KEY not in str(exc.value)
 
 
+def test_fetch_day_empty_body_401_fetch_error_is_auth_error() -> None:
+    opener = FakeOpener(
+        [FetchError("GET https://x/ failed: HTTP 401", status=401, body_head="")]
+    )
+    with pytest.raises(FirmsAuthError) as exc:
+        fetch_nrt(opener)
+    assert len(opener.calls) == 1
+    assert FAKE_KEY not in str(exc.value)
+    assert FAKE_KEY not in repr(exc.value)
+    assert exc.value.__cause__ is None
+
+
+def test_availability_empty_body_401_fetch_error_is_auth_error(
+    tmp_path: Path,
+) -> None:
+    opener = FakeOpener(
+        [FetchError("GET https://x/ failed: HTTP 401", status=401, body_head="")]
+    )
+    with pytest.raises(FirmsAuthError):
+        availability(
+            FAKE_KEY,
+            opener,
+            tmp_path,
+            clock=lambda: date(2026, 11, 20),
+            sleep=no_sleep,
+        )
+    assert len(opener.calls) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("code", "body"),
+    [
+        (401, b""),
+        (403, b""),
+        (401, b"<html>denied</html>"),
+        (403, b"Forbidden"),
+    ],
+)
+def test_fetch_day_http_401_403_is_auth_error_whatever_the_body(
+    code: int, body: bytes
+) -> None:
+    opener = FakeOpener([err_outcome(code, body)])
+    sleeps: list[float] = []
+    with pytest.raises(FirmsAuthError) as exc:
+        fetch_nrt(opener, sleep=sleeps.append)
+    assert len(opener.calls) == 1
+    assert sleeps == []
+    assert FAKE_KEY not in str(exc.value)
+    assert FAKE_KEY not in repr(exc.value)
+
+
+def test_fetch_day_401_with_rate_limit_body_is_still_rate_limited() -> None:
+    opener = FakeOpener([err_outcome(401, read_fixture_text("rate_limit.txt"))])
+    with pytest.raises(FirmsRateLimited):
+        fetch_nrt(opener)
+
+
+def test_fetch_day_401_fetch_error_message_key_is_masked() -> None:
+    opener = FakeOpener(
+        [
+            FetchError(
+                f"GET https://x/{FAKE_KEY}/ failed: HTTP 401", status=401, body_head=""
+            )
+        ]
+    )
+    with pytest.raises(FirmsAuthError) as exc:
+        fetch_nrt(opener)
+    assert FAKE_KEY not in str(exc.value)
+    assert FAKE_KEY not in repr(exc.value)
+
+
+def test_none_opener_uses_urlopen(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeOpener([NRT_BYTES])
+    monkeypatch.setattr("urllib.request.urlopen", fake)
+    result = fetch_source_day(
+        FAKE_KEY,
+        "VIIRS_NOAA20_NRT",
+        date(2026, 11, 18),
+        load_areas()["wa"].bbox,
+        None,
+        sleep=no_sleep,
+    )
+    assert result.body == NRT_BYTES
+    assert len(fake.calls) == 1
+
+
 def test_fetch_day_error_message_has_short_body_excerpt() -> None:
     opener = FakeOpener([b"<html>" + b"x" * 500 + b"</html>"])
     with pytest.raises(FirmsResponseError) as exc:
