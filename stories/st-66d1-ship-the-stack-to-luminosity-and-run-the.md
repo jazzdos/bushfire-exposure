@@ -1,0 +1,37 @@
+---
+id: st-66d1
+title: Ship the stack to luminosity and run the first deploy
+type: chore
+epic: st-06c6
+priority: P1
+complexity: hard
+depends_on: [st-3b60, st-20e4]
+touches: [docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-deploy.patch, docs/walkthroughs/24b-*]
+exclusive: false
+created: 2026-11-20
+updated: 2026-11-20
+---
+## Description
+
+Needs human steps H2 (vault items) and H7 (`/mnt/data/fire-exposure`). If `ssh luminosity test -w /mnt/data/fire-exposure/pg` fails, or `op run --env-file .env.tpl -- true` fails on luminosity, park the story with the failing check as the question; never create the data root with a root container.
+
+- Before shipping, save `docker ps --format '{{.Names}} {{.State}} {{.RunningFor}}'` and each container's `StartedAt` to `~/projects/fire-exposure/deploy-checks/<UTC date>-before.txt` on luminosity (outside the repo).
+- Run `deploy/ship.sh <main sha>`, install and enable the unit with `systemctl --user enable --now fire-exposure`.
+- Save the same listing as `-after.txt`. The ops-log records only the number of other containers and whether any `StartedAt` changed. `docs/ops-log.md` becomes public at H6, so it never lists other stacks' container names.
+- Records: the `docs/ops-log.md` entry, and a standards patch (E0 rule) adding the fire-exposure service, unit, containers and data paths to `inventory/luminosity.md` and the row in `inventory/projects.md`, with a CHANGELOG line.
+
+## Acceptance Criteria
+
+- [ ] On luminosity, `systemctl --user is-active fire-exposure` prints `active` and `systemd-analyze --user verify` on the installed unit reports no errors.
+- [ ] `docker compose ls` on luminosity shows a project `fire-exposure` with 4 running containers, and env-health's project has the same container count as in the before file.
+- [ ] From lux, the Dagster webserver answers HTTP 200 at the luminosity host alias, and on luminosity `ss -ltn` shows the port bound to exactly one address, which is neither `0.0.0.0` nor `[::]`.
+- [ ] `meta.schema_migrations` in the deployed `exposure` database (`docker -H ssh://luminosity exec -T fire-exposure-postgis-1 psql -U postgres exposure`) lists every migration in the repo.
+- [ ] No other container's `StartedAt` differs between the before and after files, and the ops-log entry states the count and the result without container names.
+- [ ] `git apply --check` of `docs/handoffs/2026-11-standards-inventory-deploy.patch` against a fresh clone of `~/Documents/standards` exits 0, and it changes only `CHANGELOG.md`, `inventory/luminosity.md` and `inventory/projects.md`.
+- [ ] `docs/walkthroughs/24b-first-deploy.md` exists with the four walkthrough headings.
+
+## Implementation Plan
+
+## Implementation Notes
+
+## Questions
