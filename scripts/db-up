@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Start a disposable PostGIS for local tests (idempotent).
+#
+# Design:
+#   - Runs under Colima (macOS Virtualization.Framework VM, no Docker Desktop).
+#   - The image is published for linux/amd64 only, so it runs under Rosetta
+#     (--vz-rosetta). PostgreSQL 17 is pinned because 18 images move the
+#     data directory.
+#   - The port is bound to loopback only (127.0.0.1:55432) and auth is
+#     "trust": nothing off-host can reach it, so no password is needed.
+#   - Data lives on tmpfs, so removing the container discards all state.
+#   - DSN: postgresql://postgres@127.0.0.1:55432/postgres
+#   - The IMAGE line below is parsed by CI; keep it literal on one line.
+set -euo pipefail
+
+IMAGE="postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba"
+NAME="fire-exposure-testdb"
+
+colima status >/dev/null 2>&1 || colima start --cpu 2 --memory 4 --disk 10 --vm-type vz --vz-rosetta
+
+if [ -n "$(docker ps -q --filter "name=^${NAME}\$")" ]; then
+  :
+elif [ -n "$(docker ps -aq --filter "name=^${NAME}\$")" ]; then
+  docker start "$NAME" >/dev/null
+else
+  docker run -d --name "$NAME" --platform linux/amd64 \
+    -p 127.0.0.1:55432:5432 \
+    -e POSTGRES_HOST_AUTH_METHOD=trust \
+    --tmpfs /var/lib/postgresql/data \
+    "$IMAGE" >/dev/null
+fi
+
+# TCP check: the init-phase server listens on the socket only, so it is not "ready".
+for _ in $(seq 1 120); do
+  if docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "db-up: ${NAME} not ready after 120s (pg_isready on 127.0.0.1 failed)" >&2
+exit 1
