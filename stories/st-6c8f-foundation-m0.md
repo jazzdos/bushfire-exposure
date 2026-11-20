@@ -39,9 +39,19 @@ Human steps (not stories; a story that needs one that is not done is parked with
 
 ## Implementation Plan
 
+Epic closure, no code. Per Jarrod's answer of 2026-11-20 (option c), this epic closes with `story done --allow-empty` once every child is done; the planner and build-flow steps do not apply because the epic has no work of its own.
+
+Closure check, run by the orchestrator from the main checkout:
+
+1. Every child of the epic (`story list` filtered on epic st-6c8f) appears in `depends_on`, and each one is done: st-c012, st-a950, st-18e2, st-3b45, st-3b60.
+2. Each child's merge commit is on main: st-c012 71ba172, st-a950 46bb37b, st-18e2 d38ca64, st-3b45 81d2f39, st-3b60 999e6d4.
+3. The M0 outcomes in the Description exist on main: local PostGIS test database (st-c012), root triad and ADRs (st-a950), CI workflow (st-18e2), migration runner and base schemas (st-3b45), and the standards codename registration, applied in the standards repo as b321cc6 (st-3b60).
+4. `story done st-6c8f --allow-empty` runs the command gates on the worktree cut from main.
+
 ## Implementation Notes
 
 - 2026-11-20T07:22:26.465Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-18e2,st-3b45,st-3b60,st-a950,st-c012), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+- 2026-11-20T09:41:12.054Z: Closed 2026-11-20 per Jarrod's option (c): all five children are done and merged on main (st-c012 71ba172, st-a950 46bb37b, st-18e2 d38ca64, st-3b45 81d2f39, st-3b60 999e6d4); the standards codename patch is applied as b321cc6. Main at ef37255 passes 248 tests, ruff, format, mypy and actionlint. No code change, so story done uses --allow-empty.
 
 ## Questions
 

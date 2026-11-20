@@ -37,4 +37,6 @@ Design section 5 (tables `core.hotspot_slice` and `core.hotspot`; re-run rules 2
 
 ## Implementation Notes
 
+- 2026-11-20T10:04:00.187Z: Not ready while st-c36a is in review: the CLI treats migrations/08* and migrations/10* as overlapping. That block is useful: cut from a main without st-c36a, a 10xx migration would fail tests/test_db_migrate.py, which pins migrate(conn) == [1]. Claim this after st-c36a merges; test_db_migrate then derives SHIPPED_VERSIONS from discover_migrations and needs no edit here.
+
 ## Questions
