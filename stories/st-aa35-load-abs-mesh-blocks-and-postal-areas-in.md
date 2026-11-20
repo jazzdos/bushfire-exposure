@@ -5,7 +5,7 @@ type: feature
 epic: st-e0b3
 priority: P1
 depends_on: [st-18e2, st-7f84, st-d487, st-c679]
-touches: [src/fire_exposure/load/abs.py, src/fire_exposure/sql/migrations/13*, src/fire_exposure/cli/ref_load_abs.py, .github/**, tests/test_load_abs.py, tests/fixtures/abs/make_shapes.py, tests/fixtures/abs/shp/**, docs/walkthroughs/13b-*]
+touches: [src/fire_exposure/load/abs.py, src/fire_exposure/sql/migrations/13*, src/fire_exposure/cli/ref_load_abs.py, .github/**, tests/test_load_abs.py, tests/fixtures/abs/make_shapes.py, tests/fixtures/abs/shp/**, docs/walkthroughs/13b-abs-load.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

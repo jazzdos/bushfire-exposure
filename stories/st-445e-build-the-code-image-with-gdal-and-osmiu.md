@@ -5,7 +5,7 @@ type: chore
 epic: st-06c6
 priority: P1
 depends_on: [st-b2da]
-touches: [deploy/Dockerfile, .dockerignore, docs/walkthroughs/23-*]
+touches: [deploy/Dockerfile, .dockerignore, docs/walkthroughs/23-image.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

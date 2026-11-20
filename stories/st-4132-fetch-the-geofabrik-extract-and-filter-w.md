@@ -5,7 +5,7 @@ type: feature
 epic: st-e0b3
 priority: P1
 depends_on: [st-18e2, st-d487]
-touches: [src/fire_exposure/sources/osm.py, src/fire_exposure/sql/migrations/14*, src/fire_exposure/cli/ref_fetch_osm.py, .github/**, data/SOURCES.md, tests/test_osm_fetch.py, tests/fixtures/osm/**, docs/walkthroughs/14-*]
+touches: [src/fire_exposure/sources/osm.py, src/fire_exposure/sql/migrations/14*, src/fire_exposure/cli/ref_fetch_osm.py, .github/**, data/SOURCES.md, tests/test_osm_fetch.py, tests/fixtures/osm/**, docs/walkthroughs/14-osm-fetch.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

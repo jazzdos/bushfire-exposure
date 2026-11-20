@@ -5,7 +5,7 @@ type: feature
 epic: st-06c6
 priority: P1
 depends_on: [st-b2da, st-591e]
-touches: [src/fire_exposure/catchup.py, src/fire_exposure/orchestration/**, src/fire_exposure/cli/sp_catchup.py, tests/test_sp_catchup.py, docs/walkthroughs/36-*]
+touches: [src/fire_exposure/catchup.py, src/fire_exposure/orchestration/**, src/fire_exposure/cli/sp_catchup.py, tests/test_sp_catchup.py, docs/walkthroughs/36-sp-catchup.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

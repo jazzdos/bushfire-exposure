@@ -5,7 +5,7 @@ type: chore
 epic: st-7a46
 priority: P2
 depends_on: [st-694b, st-dcd8, st-bd54]
-touches: [README.md, docs/images/**, tests/test_readme_links.py, docs/walkthroughs/35-*]
+touches: [README.md, docs/images/**, tests/test_readme_links.py, docs/walkthroughs/35-readme.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

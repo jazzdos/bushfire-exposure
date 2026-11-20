@@ -5,7 +5,7 @@ type: feature
 epic: st-074d
 priority: P2
 depends_on: [st-66d1, st-df13, st-59bd]
-touches: [src/fire_exposure/publish/**, src/fire_exposure/orchestration/**, src/fire_exposure/s3.py, deploy/compose.yaml, .env.tpl, pyproject.toml, uv.lock, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-site.patch, tests/test_publish_upload.py, docs/walkthroughs/33-*]
+touches: [src/fire_exposure/publish/**, src/fire_exposure/orchestration/**, src/fire_exposure/s3.py, deploy/compose.yaml, .env.tpl, pyproject.toml, uv.lock, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-site.patch, tests/test_publish_upload.py, docs/walkthroughs/33-publish-s3.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

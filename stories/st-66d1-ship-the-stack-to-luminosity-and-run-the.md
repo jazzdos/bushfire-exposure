@@ -6,7 +6,7 @@ epic: st-06c6
 priority: P1
 complexity: hard
 depends_on: [st-3b60, st-20e4]
-touches: [docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-deploy.patch, docs/walkthroughs/24b-*]
+touches: [docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-deploy.patch, docs/walkthroughs/24b-first-deploy.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

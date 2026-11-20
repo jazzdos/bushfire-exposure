@@ -6,7 +6,7 @@ epic: st-dde4
 priority: P1
 complexity: hard
 depends_on: [st-3b45, st-5d9c]
-touches: [src/fire_exposure/load/**, src/fire_exposure/sql/migrations/10*, tests/test_load_hotspots.py, docs/walkthroughs/10-*]
+touches: [src/fire_exposure/load/**, src/fire_exposure/sql/migrations/10*, tests/test_load_hotspots.py, docs/walkthroughs/10-slice-replace.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

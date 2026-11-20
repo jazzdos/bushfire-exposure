@@ -5,7 +5,7 @@ type: chore
 epic: st-074d
 priority: P2
 depends_on: [st-0be7, st-59bd, st-bd54]
-touches: [src/fire_exposure/offsite.py, src/fire_exposure/cli/offsite.py, deploy/systemd/fire-exposure-offsite*, deploy/compose.yaml, .env.tpl, tests/test_offsite.py, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-offsite.patch, docs/walkthroughs/37-*]
+touches: [src/fire_exposure/offsite.py, src/fire_exposure/cli/offsite.py, deploy/systemd/fire-exposure-offsite*, deploy/compose.yaml, .env.tpl, tests/test_offsite.py, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-offsite.patch, docs/walkthroughs/37-offsite.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

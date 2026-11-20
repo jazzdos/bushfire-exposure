@@ -5,7 +5,7 @@ type: feature
 epic: st-e0b3
 priority: P1
 depends_on: [st-aa35, st-4132]
-touches: [src/fire_exposure/load/buildings.py, src/fire_exposure/load/osmconf.ini, src/fire_exposure/sql/migrations/15*, src/fire_exposure/cli/ref_load_osm.py, tests/test_load_buildings.py, tests/fixtures/osm/**, tests/fixtures/abs/**, docs/walkthroughs/15-*]
+touches: [src/fire_exposure/load/buildings.py, src/fire_exposure/load/osmconf.ini, src/fire_exposure/sql/migrations/15*, src/fire_exposure/cli/ref_load_osm.py, tests/test_load_buildings.py, tests/fixtures/osm/**, tests/fixtures/abs/**, docs/walkthroughs/15-buildings-load.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

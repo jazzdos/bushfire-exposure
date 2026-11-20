@@ -5,7 +5,7 @@ type: feature
 epic: st-074d
 priority: P2
 depends_on: [st-47d3, st-b2da]
-touches: [src/fire_exposure/sources/dea.py, src/fire_exposure/verify.py, src/fire_exposure/sql/migrations/30*, src/fire_exposure/checks.toml, src/fire_exposure/orchestration/**, src/fire_exposure/cli/verify_dea.py, data/SOURCES.md, tests/test_dea_verify.py, tests/fixtures/dea/**, docs/walkthroughs/30-*]
+touches: [src/fire_exposure/sources/dea.py, src/fire_exposure/verify.py, src/fire_exposure/sql/migrations/30*, src/fire_exposure/checks.toml, src/fire_exposure/orchestration/**, src/fire_exposure/cli/verify_dea.py, data/SOURCES.md, tests/test_dea_verify.py, tests/fixtures/dea/**, docs/walkthroughs/30-dea-verify.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

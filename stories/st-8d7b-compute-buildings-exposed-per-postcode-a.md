@@ -6,7 +6,7 @@ epic: st-bbd0
 priority: P1
 complexity: hard
 depends_on: [st-c3de, st-5337]
-touches: [src/fire_exposure/exposure.py, src/fire_exposure/profiles.toml, src/fire_exposure/sql/transforms/**, src/fire_exposure/sql/migrations/16*, src/fire_exposure/cli/exposure.py, tests/test_exposure.py, tests/test_exposure_oracle.py, pyproject.toml, uv.lock, docs/walkthroughs/16-*]
+touches: [src/fire_exposure/exposure.py, src/fire_exposure/profiles.toml, src/fire_exposure/sql/transforms/**, src/fire_exposure/sql/migrations/16*, src/fire_exposure/cli/exposure.py, tests/test_exposure.py, tests/test_exposure_oracle.py, pyproject.toml, uv.lock, docs/walkthroughs/16-exposure.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

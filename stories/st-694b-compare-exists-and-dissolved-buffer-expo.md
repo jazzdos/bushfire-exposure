@@ -5,7 +5,7 @@ type: spike
 epic: st-bbd0
 priority: P2
 depends_on: [st-83f8]
-touches: [docs/research/**, docs/walkthroughs/20-*]
+touches: [docs/research/**, docs/walkthroughs/20-query-plans.md]
 exclusive: false
 gates: [test, lint]
 created: 2026-11-20

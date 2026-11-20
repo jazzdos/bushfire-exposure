@@ -6,7 +6,7 @@ epic: st-1380
 priority: P1
 complexity: hard
 depends_on: [st-83f8]
-touches: [docs/ops-log.md, docs/walkthroughs/27-*]
+touches: [docs/ops-log.md, docs/walkthroughs/27-backfill.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

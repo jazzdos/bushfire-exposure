@@ -5,7 +5,7 @@ type: feature
 epic: st-bbd0
 priority: P1
 depends_on: [st-8d7b]
-touches: [src/fire_exposure/exposure.py, src/fire_exposure/sql/transforms/**, src/fire_exposure/sql/migrations/17*, tests/test_exposure_dwellings.py, docs/walkthroughs/17-*]
+touches: [src/fire_exposure/exposure.py, src/fire_exposure/sql/transforms/**, src/fire_exposure/sql/migrations/17*, tests/test_exposure_dwellings.py, docs/walkthroughs/17-dwellings.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

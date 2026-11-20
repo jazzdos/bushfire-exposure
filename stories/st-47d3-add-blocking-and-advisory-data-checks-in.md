@@ -5,7 +5,7 @@ type: feature
 epic: st-bbd0
 priority: P1
 depends_on: [st-c9f1]
-touches: [src/fire_exposure/checks.py, src/fire_exposure/checks.toml, src/fire_exposure/sql/checks/**, src/fire_exposure/cli/check.py, tests/test_checks.py, docs/walkthroughs/19-*]
+touches: [src/fire_exposure/checks.py, src/fire_exposure/checks.toml, src/fire_exposure/sql/checks/**, src/fire_exposure/cli/check.py, tests/test_checks.py, docs/walkthroughs/19-checks.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

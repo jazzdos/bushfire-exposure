@@ -6,7 +6,7 @@ epic: st-06c6
 priority: P1
 complexity: hard
 depends_on: [st-591e, st-445e]
-touches: [deploy/compose.yaml, deploy/dagster.yaml, deploy/workspace.yaml, deploy/postgis/**, deploy/systemd/fire-exposure.service, deploy/systemd/fire-exposure-alert@.service, deploy/ship.sh, .env.tpl, tests/test_deploy_config.py, docs/walkthroughs/24a-*]
+touches: [deploy/compose.yaml, deploy/dagster.yaml, deploy/workspace.yaml, deploy/postgis/**, deploy/systemd/fire-exposure.service, deploy/systemd/fire-exposure-alert@.service, deploy/ship.sh, .env.tpl, tests/test_deploy_config.py, docs/walkthroughs/24a-deploy-config.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

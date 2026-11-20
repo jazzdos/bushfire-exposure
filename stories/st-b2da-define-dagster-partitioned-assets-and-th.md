@@ -6,7 +6,7 @@ epic: st-06c6
 priority: P1
 complexity: hard
 depends_on: [st-f743, st-c9f1]
-touches: [src/fire_exposure/orchestration/**, tests/test_orchestration.py, pyproject.toml, uv.lock, docs/walkthroughs/21-*]
+touches: [src/fire_exposure/orchestration/**, tests/test_orchestration.py, pyproject.toml, uv.lock, docs/walkthroughs/21-dagster.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

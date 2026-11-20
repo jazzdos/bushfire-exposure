@@ -5,7 +5,7 @@ type: feature
 epic: st-074d
 priority: P2
 depends_on: [st-c9f1, st-f4a6]
-touches: [src/fire_exposure/publish/**, src/fire_exposure/cli/publish.py, tests/test_publish.py, docs/walkthroughs/31-*]
+touches: [src/fire_exposure/publish/**, src/fire_exposure/cli/publish.py, tests/test_publish.py, docs/walkthroughs/31-site.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

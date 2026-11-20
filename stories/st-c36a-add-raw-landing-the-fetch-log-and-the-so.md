@@ -5,7 +5,7 @@ type: feature
 epic: st-dde4
 priority: P1
 depends_on: [st-3b45]
-touches: [src/fire_exposure/config.py, src/fire_exposure/landing.py, src/fire_exposure/source_register.py, src/fire_exposure/sql/migrations/08*, tests/test_landing.py, tests/test_source_register.py, docs/walkthroughs/08-*]
+touches: [src/fire_exposure/config.py, src/fire_exposure/landing.py, src/fire_exposure/source_register.py, src/fire_exposure/sql/migrations/08*, tests/test_landing.py, tests/test_source_register.py, docs/walkthroughs/08-landing.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

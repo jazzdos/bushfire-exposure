@@ -5,7 +5,7 @@ type: chore
 epic: st-06c6
 priority: P1
 depends_on: [st-66d1]
-touches: [docs/ops-log.md, data/SOURCES.md, docs/walkthroughs/25-*]
+touches: [docs/ops-log.md, data/SOURCES.md, docs/walkthroughs/25-first-load.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

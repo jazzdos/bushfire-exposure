@@ -5,7 +5,7 @@ type: feature
 epic: st-1380
 priority: P1
 depends_on: [st-06f9]
-touches: [tests/fixtures/golden_wooroloo/**, tests/test_golden_run.py, scripts/make_golden_fixture.py, src/fire_exposure/demo.py, src/fire_exposure/cli/demo.py, pyproject.toml, uv.lock, docs/walkthroughs/29-*]
+touches: [tests/fixtures/golden_wooroloo/**, tests/test_golden_run.py, scripts/make_golden_fixture.py, src/fire_exposure/demo.py, src/fire_exposure/cli/demo.py, pyproject.toml, uv.lock, docs/walkthroughs/29-golden-run.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

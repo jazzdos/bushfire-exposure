@@ -5,7 +5,7 @@ type: feature
 epic: st-1380
 priority: P1
 depends_on: [st-a4a6]
-touches: [src/fire_exposure/heat_mask.py, src/fire_exposure/sql/transforms/**, src/fire_exposure/profiles.toml, src/fire_exposure/checks.toml, src/fire_exposure/orchestration/**, src/fire_exposure/cli/heat_mask.py, tests/test_heat_mask.py, docs/walkthroughs/28-*]
+touches: [src/fire_exposure/heat_mask.py, src/fire_exposure/sql/transforms/**, src/fire_exposure/profiles.toml, src/fire_exposure/checks.toml, src/fire_exposure/orchestration/**, src/fire_exposure/cli/heat_mask.py, tests/test_heat_mask.py, docs/walkthroughs/28-heat-mask.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

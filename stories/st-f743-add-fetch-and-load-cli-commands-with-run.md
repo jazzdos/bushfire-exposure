@@ -5,7 +5,7 @@ type: feature
 epic: st-dde4
 priority: P1
 depends_on: [st-c36a, st-7f84, st-c3de]
-touches: [src/fire_exposure/cli/hotspots.py, src/fire_exposure/runlog.py, src/fire_exposure/sql/migrations/11*, tests/test_cli_hotspots.py, tests/test_runlog.py, docs/walkthroughs/11-*]
+touches: [src/fire_exposure/cli/hotspots.py, src/fire_exposure/runlog.py, src/fire_exposure/sql/migrations/11*, tests/test_cli_hotspots.py, tests/test_runlog.py, docs/walkthroughs/11-hotspots-cli.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

@@ -5,7 +5,7 @@ type: feature
 epic: st-e0b3
 priority: P1
 depends_on: [st-a950, st-c264, st-c36a]
-touches: [src/fire_exposure/budget.py, src/fire_exposure/sources/abs.py, src/fire_exposure/cli/ref_fetch_abs.py, data/SOURCES.md, tests/test_budget.py, tests/test_abs_fetch.py, docs/walkthroughs/12-*]
+touches: [src/fire_exposure/budget.py, src/fire_exposure/sources/abs.py, src/fire_exposure/cli/ref_fetch_abs.py, data/SOURCES.md, tests/test_budget.py, tests/test_abs_fetch.py, docs/walkthroughs/12-abs-fetch.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

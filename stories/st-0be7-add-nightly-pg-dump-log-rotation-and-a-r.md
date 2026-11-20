@@ -5,7 +5,7 @@ type: chore
 epic: st-06c6
 priority: P2
 depends_on: [st-66d1]
-touches: [deploy/systemd/fire-exposure-backup*, deploy/systemd/fire-exposure-restore-test*, deploy/backup/**, deploy/logrotate/**, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-backups.patch, tests/test_backup_prune.py, docs/walkthroughs/26-*]
+touches: [deploy/systemd/fire-exposure-backup*, deploy/systemd/fire-exposure-restore-test*, deploy/backup/**, deploy/logrotate/**, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-backups.patch, tests/test_backup_prune.py, docs/walkthroughs/26-backups.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20

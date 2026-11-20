@@ -5,7 +5,7 @@ type: feature
 epic: st-06c6
 priority: P1
 depends_on: [st-47d3, st-b2da]
-touches: [src/fire_exposure/orchestration/**, tests/test_orchestration_checks.py, docs/walkthroughs/22-*]
+touches: [src/fire_exposure/orchestration/**, tests/test_orchestration_checks.py, docs/walkthroughs/22-alerts.md]
 exclusive: false
 created: 2026-11-20
 updated: 2026-11-20
