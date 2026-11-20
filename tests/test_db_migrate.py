@@ -11,6 +11,7 @@ import pytest
 
 from conftest import EPSG_9473_PROJ4TEXT, EPSG_9473_SRTEXT
 from fire_exposure.db import (
+    DEFAULT_MIGRATIONS_DIR,
     MigrationChecksumError,
     connect,
     discover_migrations,
@@ -25,6 +26,11 @@ SHIPPED_0001 = (
     / "migrations"
     / "0001_base.sql"
 )
+
+SHIPPED_VERSIONS = [
+    version for version, _, _ in discover_migrations(DEFAULT_MIGRATIONS_DIR)
+]
+assert SHIPPED_VERSIONS[0] == 1
 
 
 def write_migrations(directory: Path, files: dict[str, str]) -> Path:
@@ -61,7 +67,7 @@ def test_empty_db_creates_schemas_and_records_0001(db_dsn: str) -> None:
 
     conn = connect(db_dsn)
     try:
-        assert migrate(conn) == [1]
+        assert migrate(conn) == SHIPPED_VERSIONS
     finally:
         conn.close()
 
@@ -75,7 +81,7 @@ def test_empty_db_creates_schemas_and_records_0001(db_dsn: str) -> None:
         assert {"meta", "core", "ref", "mart"} <= schemas
 
         rows = check.execute(
-            "SELECT version, name, sha256 FROM meta.schema_migrations"
+            "SELECT version, name, sha256 FROM meta.schema_migrations WHERE version = 1"
         ).fetchall()
         digest = hashlib.sha256(SHIPPED_0001.read_bytes()).hexdigest()
         assert rows == [(1, "base", digest)]
@@ -98,7 +104,7 @@ def test_empty_db_creates_schemas_and_records_0001(db_dsn: str) -> None:
 def test_second_migrate_applies_nothing(db_dsn: str) -> None:
     conn = connect(db_dsn)
     try:
-        assert migrate(conn) == [1]
+        assert migrate(conn) == SHIPPED_VERSIONS
         before = conn.execute(
             "SELECT * FROM meta.schema_migrations ORDER BY version"
         ).fetchall()
