@@ -1,0 +1,283 @@
+"""Replace one (sensor, UTC date) slice of FIRMS hotspots in one transaction.
+
+Re-run rules:
+
+1. The same body again (same product and sha256) changes nothing.
+2. An SP body replaces an NRT slice; an NRT body never overwrites an SP slice.
+3. An empty body never silently wipes a non-empty slice; the caller must pass
+   `allow_empty`. An empty SP body over an NRT slice is authoritative, because
+   SP reprocessing can remove every NRT detection of a day.
+4. Every row must fall on the slice's UTC date; one that does not refuses the
+   whole body.
+5. Identical duplicate rows are collapsed; same-id rows with differing values
+   refuse the body.
+6. The delete, the copy and the slice upsert share one transaction, so a crash
+   mid-load leaves the previous rows. A per-date advisory lock serialises
+   loaders touching the same UTC date, across sensors.
+"""
+
+import dataclasses
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any, Literal
+
+import psycopg
+from psycopg.pq import TransactionStatus
+
+from fire_exposure.sources.firms_parse import SOURCES, Hotspot
+
+logger = logging.getLogger(__name__)
+
+DATE_LOCK_NAMESPACE = 0x46455850  # first int4 key of the date lock (ASCII 'FEXP')
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class HotspotLoadError(Exception):
+    """Base class for hotspot loader refusals and failures."""
+
+
+class SliceDowngradeError(HotspotLoadError):
+    """An NRT body was offered for a slice that already holds SP."""
+
+
+class EmptySliceError(HotspotLoadError):
+    """An empty body was offered over a non-empty slice without `allow_empty`."""
+
+
+class SliceDateError(HotspotLoadError):
+    """A row's UTC date differs from the slice date, or its time is naive."""
+
+
+class DuplicateHotspotError(HotspotLoadError):
+    """The same hotspot_id appears twice with differing values."""
+
+
+@dataclass(frozen=True, slots=True)
+class SliceMeta:
+    """Provenance of one body: its product, source, version, checksum and run."""
+
+    product: Literal["NRT", "SP"]
+    source: str
+    version: str
+    sha256: str
+    run_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SliceLoadResult:
+    """What `replace_slice` did and how many rows the slice now holds."""
+
+    action: Literal["created", "replaced", "unchanged"]
+    row_count: int
+    duplicates_collapsed: int
+
+
+def date_lock_key(utc_date: date) -> tuple[int, int]:
+    """Return the advisory lock key for a UTC date, shared by every sensor."""
+    return (DATE_LOCK_NAMESPACE, utc_date.toordinal())
+
+
+def validate_slice(
+    sensor: str,
+    utc_date: date,
+    body_meta: SliceMeta,
+    rows: Sequence[Hotspot],
+) -> tuple[tuple[Hotspot, ...], int]:
+    """Check a body without touching the database.
+
+    Returns the unique rows in first-seen order and the number of identical
+    duplicates collapsed.
+    """
+    if isinstance(utc_date, datetime) or not isinstance(utc_date, date):
+        raise TypeError(f"utc_date must be a date, got {type(utc_date).__name__}")
+    if body_meta.product not in ("NRT", "SP"):
+        raise ValueError(f"product must be NRT or SP, got {body_meta.product!r}")
+    if not _SHA256.fullmatch(body_meta.sha256):
+        raise ValueError("sha256 must be 64 lowercase hex characters")
+    if body_meta.source != f"{sensor}_{body_meta.product}":
+        raise ValueError(
+            f"source {body_meta.source!r} does not match {sensor}_{body_meta.product}"
+        )
+    if body_meta.source not in SOURCES:
+        raise ValueError(f"unknown FIRMS source {body_meta.source!r}")
+    if not body_meta.version:
+        raise ValueError("version must not be empty")
+
+    kept: dict[str, Hotspot] = {}
+    collapsed = 0
+    for row in rows:
+        at = row.acquired_at
+        if at.tzinfo is None or at.utcoffset() is None:
+            raise SliceDateError(f"hotspot_id {row.hotspot_id} has a naive acquired_at")
+        row_date = at.astimezone(UTC).date()
+        if row_date != utc_date:
+            raise SliceDateError(
+                f"hotspot_id {row.hotspot_id} is on UTC date {row_date.isoformat()}, "
+                f"not the slice date {utc_date.isoformat()}"
+            )
+        first = kept.get(row.hotspot_id)
+        if first is None:
+            kept[row.hotspot_id] = row
+        elif first == row:
+            collapsed += 1
+        else:
+            differing = ", ".join(
+                f.name
+                for f in dataclasses.fields(Hotspot)
+                if getattr(first, f.name) != getattr(row, f.name)
+            )
+            raise DuplicateHotspotError(
+                f"hotspot_id {row.hotspot_id} appears twice with different "
+                f"values in: {differing}"
+            )
+    if collapsed:
+        logger.info(
+            "collapsed %d identical duplicate rows for %s %s",
+            collapsed,
+            sensor,
+            utc_date.isoformat(),
+        )
+    return tuple(kept.values()), collapsed
+
+
+def copy_rows(
+    conn: psycopg.Connection[Any],
+    sensor: str,
+    utc_date: date,
+    rows: Sequence[Hotspot],
+) -> int:
+    """Stage rows by COPY and insert them into core.hotspot; return rows inserted.
+
+    Runs inside the caller's transaction. COPY cannot call functions, so the
+    rows pass through a temporary table that builds the geometry.
+    """
+    conn.execute(
+        "CREATE TEMP TABLE hotspot_stage ("
+        "hotspot_id text, longitude float8, latitude float8, "
+        "acquired_at timestamptz, instrument text, satellite text, "
+        "confidence text, confidence_pct float8, frp float8, scan float8, "
+        "track float8, daynight text, version text, type smallint"
+        ") ON COMMIT DROP"
+    )
+    with conn.cursor() as cur:
+        with cur.copy(
+            "COPY hotspot_stage (hotspot_id, longitude, latitude, acquired_at, "
+            "instrument, satellite, confidence, confidence_pct, frp, scan, track, "
+            "daynight, version, type) FROM STDIN"
+        ) as copy:
+            for r in rows:
+                copy.write_row(
+                    (
+                        r.hotspot_id,
+                        r.lon,
+                        r.lat,
+                        r.acquired_at,
+                        r.instrument,
+                        r.satellite,
+                        r.confidence_raw,
+                        r.confidence_pct,
+                        r.frp,
+                        r.scan,
+                        r.track,
+                        r.daynight,
+                        r.version,
+                        r.type,
+                    )
+                )
+        cur.execute(
+            "INSERT INTO core.hotspot (hotspot_id, sensor, utc_date, longitude, "
+            "latitude, acquired_at, instrument, satellite, confidence, "
+            "confidence_pct, frp, scan, track, daynight, version, type, geom) "
+            "SELECT hotspot_id, %s, %s, longitude, latitude, acquired_at, "
+            "instrument, satellite, confidence, confidence_pct, frp, scan, track, "
+            "daynight, version, type, "
+            "ST_Transform(ST_SetSRID(ST_MakePoint(longitude, latitude), 4326), 9473) "
+            "FROM hotspot_stage ORDER BY hotspot_id",
+            (sensor, utc_date),
+        )
+        return cur.rowcount
+
+
+def replace_slice(
+    conn: psycopg.Connection[Any],
+    sensor: str,
+    utc_date: date,
+    body_meta: SliceMeta,
+    rows: Sequence[Hotspot],
+    *,
+    allow_empty: bool = False,
+) -> SliceLoadResult:
+    """Replace the (sensor, utc_date) slice with `rows` in one transaction.
+
+    `conn` must be an autocommit connection, as returned by `connect()`.
+    """
+    if not conn.autocommit:
+        raise RuntimeError(
+            "replace_slice() needs an autocommit connection (use connect()); "
+            "otherwise the slice would not commit as one transaction"
+        )
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError(
+            "replace_slice() needs a connection that is not in a transaction"
+        )
+    unique, collapsed = validate_slice(sensor, utc_date, body_meta, rows)
+
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", date_lock_key(utc_date))
+        existing = conn.execute(
+            "SELECT product, sha256, row_count FROM core.hotspot_slice "
+            "WHERE sensor = %s AND utc_date = %s FOR UPDATE",
+            (sensor, utc_date),
+        ).fetchone()
+        if existing is not None:
+            old_product, old_sha, old_count = existing
+            if old_product == "SP" and body_meta.product == "NRT":
+                raise SliceDowngradeError(
+                    f"refusing an NRT body over the SP slice for "
+                    f"{sensor} {utc_date.isoformat()}"
+                )
+            if old_sha == body_meta.sha256 and old_product == body_meta.product:
+                return SliceLoadResult("unchanged", old_count, collapsed)
+            sp_over_nrt = body_meta.product == "SP" and old_product == "NRT"
+            if not unique and old_count > 0 and not allow_empty and not sp_over_nrt:
+                raise EmptySliceError(
+                    f"refusing an empty body over {old_count} rows for "
+                    f"{sensor} {utc_date.isoformat()} without allow_empty"
+                )
+        conn.execute(
+            "DELETE FROM core.hotspot WHERE sensor = %s AND utc_date = %s",
+            (sensor, utc_date),
+        )
+        inserted = copy_rows(conn, sensor, utc_date, unique)
+        if inserted != len(unique):
+            raise HotspotLoadError(
+                f"inserted {inserted} rows for {sensor} {utc_date.isoformat()}, "
+                f"expected {len(unique)}"
+            )
+        conn.execute(
+            "INSERT INTO core.hotspot_slice (sensor, utc_date, product, source, "
+            "version, sha256, row_count, run_id, loaded_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now()) "
+            "ON CONFLICT (sensor, utc_date) DO UPDATE SET "
+            "product = EXCLUDED.product, source = EXCLUDED.source, "
+            "version = EXCLUDED.version, sha256 = EXCLUDED.sha256, "
+            "row_count = EXCLUDED.row_count, run_id = EXCLUDED.run_id, "
+            "loaded_at = EXCLUDED.loaded_at",
+            (
+                sensor,
+                utc_date,
+                body_meta.product,
+                body_meta.source,
+                body_meta.version,
+                body_meta.sha256,
+                len(unique),
+                body_meta.run_id,
+            ),
+        )
+    return SliceLoadResult(
+        "replaced" if existing is not None else "created", len(unique), collapsed
+    )
