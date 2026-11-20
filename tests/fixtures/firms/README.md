@@ -1,0 +1,35 @@
+# FIRMS hotspot fixtures
+
+Small CSV samples for the FIRMS hotspot parser tests. Each file is one
+product shape as returned by the FIRMS area API (or, for the NRT file,
+converted to that shape), cut down to a single UTC date.
+
+| File | Source name | Source | Rows | acq_date (UTC) |
+| --- | --- | --- | --- | --- |
+| viirs_noaa20_sp.csv | VIIRS_NOAA20_SP | `ZZ. Archive/Bushfire/data/raw/firms/chunks/VIIRS_NOAA20_SP_2019-10-01.csv` | 20 | 2019-10-01 |
+| viirs_noaa20_nrt.csv | VIIRS_NOAA20_NRT | `https://firms.modaps.eosdis.nasa.gov/data/active_fire/noaa-20-viirs-c2/csv/J1_VIIRS_C2_Australia_NewZealand_24h.csv` (retrieved 2026-11-20) | 20 | 2026-11-18 |
+| modis_sp.csv | MODIS_SP | `ZZ. Archive/Bushfire/data/reference/firms_waroona_2016.csv` | 9 | 2016-01-07 |
+
+## Notes
+
+- `viirs_noaa20_sp.csv` has the 15-column area-API header including `type`
+  (values 0, 2 and 3 are all present). Rows are verbatim from the source
+  chunk, in source order, filtered to the single date.
+- `viirs_noaa20_nrt.csv` is derived from the public 13-column 24h CSV so
+  that it matches the 14-column area-API NRT header (no `type` column).
+  Instrument `VIIRS` was inserted after `satellite`, confidence words
+  low/nominal/high were mapped to l/n/h, and the zero padding was stripped
+  from `acq_time` (0153 becomes 153). Rows are restricted to a Western
+  Australia box (112.9 <= lon <= 129.0, -35.2 <= lat <= -13.5). Satellite
+  `N20` and version `2.0NRT` are as in the source.
+- `modis_sp.csv` keeps only the MODIS columns (`brightness`, `bright_t31`);
+  the VIIRS columns and `_product` were dropped. MODIS satellite values are
+  spelled `Terra` and `Aqua` in the source, so parsers must not validate
+  satellite spelling. The date has no Aqua night rows; the only night rows
+  are Terra.
+- The archive's synthetic `firms_waroona_sample.csv` was deliberately not
+  used.
+- These rows are NASA FIRMS (LANCE/EOSDIS) data. Attribution: "NASA FIRMS
+  (LANCE/EOSDIS)".
+- Each fixture is a single UTC date so later stories can serve it as one
+  partition body.
