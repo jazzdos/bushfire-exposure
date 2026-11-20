@@ -2,7 +2,8 @@
 .worktrees/
 .env
 MACHINES.md
-data/
+data/*
+!data/SOURCES.md
 outputs/
 *.log
 
