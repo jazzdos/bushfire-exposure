@@ -3,11 +3,11 @@ id: st-dde4
 title: FIRMS hotspots (M1)
 type: epic
 priority: P1
-depends_on: [st-5d9c, st-7f84, st-c264, st-c36a, st-c3de, st-f743]
+depends_on: [st-5d9c, st-7f84, st-c264, st-c36a, st-c3de, st-f743, st-e4bd]
 touches: []
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-21
 parked_complexity: routine
 ---
 ## Description
