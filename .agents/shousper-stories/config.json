@@ -1,7 +1,7 @@
 {
   "version": 1,
   "storiesDir": "stories",
-  "merge": "local",
+  "merge": "self",
   "gates": {
     "test": {
       "kind": "command",
