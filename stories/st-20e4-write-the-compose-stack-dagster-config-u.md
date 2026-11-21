@@ -9,7 +9,7 @@ depends_on: [st-591e, st-445e]
 touches: [deploy/compose.yaml, deploy/dagster.yaml, deploy/workspace.yaml, deploy/postgis/**, deploy/systemd/fire-exposure.service, deploy/systemd/fire-exposure-alert@.service, deploy/ship.sh, .env.tpl, tests/test_deploy_config.py, docs/walkthroughs/24a-deploy-config.md]
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-21
 ---
 ## Description
 
@@ -43,5 +43,7 @@ Design section 4 (Runtime on luminosity). Everything here is written and tested 
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-11-21T11:48:19.544Z: From st-445e (S23): the code image runs as a non-root user, uid 10001 (gid 10001), and the webserver and daemon share that image. Bind mounts owned by the host user (/mnt/data/fire-exposure, ${HOME}/logs/fire-exposure, from H7) are then not writable from the container (EACCES), and DAGSTER_HOME must be writable too. Pick one: chown the data and log directories to 10001 on luminosity, set compose 'user:' to the host uid and gid, or make the uid a build arg. Assert the choice in the deploy config test or the first-deploy checks.
 
 ## Questions
