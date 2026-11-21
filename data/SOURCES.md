@@ -8,5 +8,6 @@
 | abs_poa_2021 | `https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/digital-boundary-files/POA_2021_AUST_GDA2020_SHP.zip` | CC BY 4.0 | Australian Bureau of Statistics, ASGS Edition 3, Postal Areas 2021 | EPSG:7844 |  |  | yes (with attribution) |
 | abs_mb_counts_2021 | `https://www.abs.gov.au/census/guide-census-data/mesh-block-counts/2021/Mesh%20Block%20Counts%2C%202021.xlsx` | CC BY 4.0 | Australian Bureau of Statistics, Census of Population and Housing 2021, Mesh Block Counts | n/a |  |  | yes (with attribution) |
 | abs_mb_poa_2021 | `https://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs/edition-3-july-2021-june-2026/access-and-downloads/allocation-files/POA_2021_AUST.xlsx` | CC BY 4.0 | Australian Bureau of Statistics, ASGS Edition 3, Mesh Blocks to Postal Areas allocation 2021 | n/a |  |  | yes (with attribution) |
+| osm_buildings | `https://download.geofabrik.de/australia-oceania/australia/australia-latest.osm.pbf` (redirects to a dated file, australia-YYMMDD.osm.pbf) | ODbL | © OpenStreetMap contributors | EPSG:4326 |  |  | yes (per-postcode aggregates only, ODbL; building rows stay internal) |
 
 A row is added here before a source is first used. The FIRMS MAP_KEY must never appear in the URL column.
