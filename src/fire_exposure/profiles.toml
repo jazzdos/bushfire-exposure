@@ -1,0 +1,21 @@
+# Radii and filter profiles for the exposure mart.
+#
+# Radii come from here, defaulting to 1, 5 and 10 km, and include geolocation
+# error. Each [profiles.<name>] table is one filter profile, and filter_profile
+# is part of the mart key, so profiles never overwrite each other. Other
+# top-level tables are allowed; S28 adds its mask thresholds here.
+
+radii_m = [1000, 5000, 10000]
+
+[profiles.default]
+# VIIRS confidence classes kept: nominal or high.
+viirs_confidence = ["n", "h"]
+# MODIS minimum confidence in percent: 30 or more, the FIRMS nominal band.
+modis_min_confidence_pct = 30
+# SP types dropped: 1 is an active volcano and 3 is offshore or water. Type 2 is
+# kept on purpose: the MODIS user guide says type 2 includes detections in
+# urban land-cover pixels, which are exposure cases, and VIIRS SP files before
+# May 2025 mislabelled type 2. Static sources are removed by the mask instead.
+sp_excluded_types = [1, 3]
+# Drop every hotspot, NRT or SP, inside a ref.static_heat_source cell.
+apply_static_mask = true

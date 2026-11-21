@@ -4,6 +4,7 @@
 notes which step failed, and ``finish`` or ``fail`` closes the row. A run
 left ``running`` by a crash is marked ``abandoned`` by the next ``start``.
 Exception text is never stored, since it could carry a secret.
+``merge_counts`` adds counts to the stored row inside the caller's transaction.
 """
 
 import contextlib
@@ -122,6 +123,28 @@ def step(run: Run, name: str) -> Iterator[None]:
         if run.failed_step is None:
             run.failed_step = name
         raise
+
+
+def merge_counts(
+    conn: psycopg.Connection[Any], run_id: str, counts: Mapping[str, Any]
+) -> None:
+    """Merge `counts` into the stored counts of a run, by top-level key.
+
+    Keys in `counts` replace stored keys of the same name; other stored keys
+    stay. The update runs in whatever transaction the caller has open on
+    `conn`, so it commits or rolls back with the caller's work. It never
+    touches a Run object: callers update `run.counts` themselves once their
+    transaction commits, because `finish` overwrites the stored counts with
+    `run.counts`.
+
+    Raises LookupError when no meta.run row matches `run_id`.
+    """
+    cur = conn.execute(
+        "UPDATE meta.run SET counts = counts || %s WHERE run_id = %s",
+        (Jsonb(dict(counts)), run_id),
+    )
+    if cur.rowcount != 1:
+        raise LookupError(f"no meta.run row for run {run_id}")
 
 
 def finish(conn: psycopg.Connection[Any], run: Run) -> None:
