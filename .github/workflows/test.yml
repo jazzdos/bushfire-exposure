@@ -18,8 +18,10 @@
 # image as `scripts/db-up`, and port 55432 matches the default DSN in
 # `tests/conftest.py`.
 #
-# osmium-tool is installed from the Ubuntu archive because the OSM tests shell
-# out to `osmium` and fail, never skip, when it is missing.
+# osmium-tool and gdal-bin are installed from the Ubuntu archive. osmium-tool
+# provides `osmium`, which the OSM tests shell out to. gdal-bin provides
+# `ogr2ogr`, which the ABS loader tests shell out to. Both sets of tests fail,
+# never skip, when the tool is missing.
 #
 # Live tests are not run here: pyproject.toml already deselects the live
 # marker, and this workflow is given no API key of any kind.
@@ -76,8 +78,8 @@ jobs:
       - name: Install the project
         run: uv sync --locked
 
-      - name: Install osmium-tool
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends osmium-tool
+      - name: Install osmium-tool and gdal-bin
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends osmium-tool gdal-bin
 
       - name: ruff check
         run: uv run --no-sync ruff check
