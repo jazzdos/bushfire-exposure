@@ -16,6 +16,10 @@ Radii and filter profiles come from profiles.toml, read by `load_config`.
    are spread evenly within a mesh block. osm_buildings_per_dwelling is
    buildings_exposed over that figure, NULL when it is 0.
 5. Rows carry no timestamps, so a rerun on the same inputs is byte-identical.
+6. The result is appended to mart.exposure_history in the same transaction,
+   only when its content hash differs from the latest version for the key.
+   version_no starts at 1. An empty result is a version with zero rows, so a
+   recompute that finds nothing is recorded.
 """
 
 import logging
@@ -166,6 +170,63 @@ class ExposureResult:
     building_version_id: int
     rows_written: int
     unassigned_buildings_exposed: dict[str, int]
+    history_version_no: int | None = None
+
+
+_HISTORY_HASH_SQL: Final = (
+    "SELECT encode(sha256(convert_to(coalesce(string_agg("
+    "(poa_code_2021, radius_m, buildings_exposed, hotspots, "
+    "abs_dwellings_exposed, osm_buildings_per_dwelling)::text, '|' "
+    "ORDER BY poa_code_2021, radius_m), ''), 'UTF8')), 'hex'), count(*) "
+    "FROM mart.exposure_daily WHERE utc_date = %s AND filter_profile = %s "
+    "AND building_version_id = %s"
+)
+
+
+def append_history(
+    conn: psycopg.Connection[Any],
+    run_id: str,
+    utc_date: date,
+    profile: str,
+    version: int,
+) -> int | None:
+    """Append the key's current mart rows to the history when they changed.
+
+    Returns the new version_no, or None when the latest version has the same
+    content hash. Call it inside the transaction that replaced the mart rows.
+    """
+    key = (utc_date, profile, version)
+    hashed = conn.execute(_HISTORY_HASH_SQL, key).fetchone()
+    assert hashed is not None
+    digest, row_count = hashed
+    latest = conn.execute(
+        "SELECT version_no, content_sha256 FROM mart.exposure_history_version "
+        "WHERE utc_date = %s AND filter_profile = %s AND building_version_id = %s "
+        "ORDER BY version_no DESC LIMIT 1",
+        key,
+    ).fetchone()
+    if latest is not None and latest[1] == digest:
+        return None
+    version_no = 1 if latest is None else int(latest[0]) + 1
+    conn.execute(
+        "INSERT INTO mart.exposure_history_version (utc_date, filter_profile, "
+        "building_version_id, version_no, run_id, computed_at, content_sha256, "
+        "row_count) VALUES (%s, %s, %s, %s, %s::uuid, now(), %s, %s)",
+        (*key, version_no, run_id, digest, row_count),
+    )
+    conn.execute(
+        "INSERT INTO mart.exposure_history (utc_date, poa_code_2021, radius_m, "
+        "building_version_id, filter_profile, buildings_exposed, hotspots, "
+        "abs_dwellings_exposed, osm_buildings_per_dwelling, run_id, computed_at, "
+        "version_no, content_sha256) "
+        "SELECT utc_date, poa_code_2021, radius_m, building_version_id, "
+        "filter_profile, buildings_exposed, hotspots, abs_dwellings_exposed, "
+        "osm_buildings_per_dwelling, %s::uuid, now(), %s, %s "
+        "FROM mart.exposure_daily WHERE utc_date = %s AND filter_profile = %s "
+        "AND building_version_id = %s",
+        (run_id, version_no, digest, *key),
+    )
+    return version_no
 
 
 def current_building_version(conn: psycopg.Connection[Any]) -> int | None:
@@ -271,14 +332,18 @@ def compute_exposure(
         runlog.merge_counts(
             conn, run.run_id, {"unassigned_buildings_exposed": unassigned}
         )
+        history_version_no = append_history(
+            conn, run.run_id, utc_date, profile, version
+        )
 
     run.counts["unassigned_buildings_exposed"] = unassigned
     logger.info(
-        "exposure %s profile=%s version=%d rows=%d unassigned=%s",
+        "exposure %s profile=%s version=%d rows=%d history=%s unassigned=%s",
         utc_date,
         profile,
         version,
         len(assigned),
+        history_version_no,
         unassigned,
     )
     return ExposureResult(
@@ -287,4 +352,5 @@ def compute_exposure(
         building_version_id=version,
         rows_written=len(assigned),
         unassigned_buildings_exposed=unassigned,
+        history_version_no=history_version_no,
     )
