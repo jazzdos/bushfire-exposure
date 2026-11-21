@@ -17,9 +17,10 @@ from typing import Any, Final
 
 import dagster as dg
 
-from fire_exposure import checks, freshness
+from fire_exposure import catchup, checks, freshness
 from fire_exposure.orchestration import steps
-from fire_exposure.orchestration.resources import Database
+from fire_exposure.orchestration.resources import Database, DataPaths, FirmsKey, Opener
+from fire_exposure.sources import firms
 
 DAILY = dg.DailyPartitionsDefinition(start_date="2020-07-01", timezone="UTC")
 
@@ -122,3 +123,47 @@ def build_s19_checks() -> list[dg.AssetChecksDefinition]:
 
 
 ALL_CHECKS: list[dg.AssetChecksDefinition] = [*build_s19_checks(), hotspot_freshness]
+
+
+@dg.asset_check(
+    asset=HOTSPOTS,
+    name="nrt_overdue",
+    description=(
+        "Sensor-days more than 7 months old are still NRT although the SP range "
+        "now covers them."
+    ),
+    blocking=False,
+    partitions_def=DAILY,
+)
+def nrt_overdue(
+    database: Database,
+    firms_key: FirmsKey,
+    paths: DataPaths,
+    opener: dg.ResourceParam[Opener | None],
+) -> dg.AssetCheckResult:
+    """Count NRT slices that should long since have been replaced by SP.
+
+    Advisory and outside `ALL_CHECKS`; it rides on `hotspots`, so it runs
+    wherever the daily and SP catch-up jobs run.
+    """
+    with steps.failures_scrubbed([firms_key.map_key, *steps.dsn_secrets(database.dsn)]):
+        availability = firms.availability(
+            firms_key.map_key, opener, paths.get_paths().interim / "firms"
+        )
+        with database.open_connection() as conn:
+            count = catchup.nrt_overdue_count(
+                conn, availability, steps.AREA_KEY, datetime.now(UTC).date()
+            )
+    return dg.AssetCheckResult(
+        passed=count == 0,
+        severity=dg.AssetCheckSeverity.WARN,
+        description=(
+            "No NRT sensor-days older than 7 months are covered by SP."
+            if count == 0
+            else f"{count} NRT sensor-days older than 7 months are covered by SP."
+        ),
+        metadata={"count": count},
+    )
+
+
+SP_CHECKS: list[dg.AssetChecksDefinition] = [nrt_overdue]

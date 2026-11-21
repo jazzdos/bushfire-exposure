@@ -1,9 +1,10 @@
-"""Dagster definitions: five assets, seven asset checks, two jobs, two schedules
-and two sensors.
+"""Dagster definitions: five assets, eight asset checks, three jobs, three
+schedules and two sensors.
 
 The asset checks sit on `hotspots` and `exposure_daily`; the daily job selects
-them with its assets. The schedules and sensors ship stopped; a later story
-turns them on.
+them with its assets. The SP catch-up job reuses the daily assets; its schedule
+requests the dates whose NRT data SP now covers. The schedules and sensors ship
+stopped; a later story turns them on.
 """
 
 from collections.abc import Iterator
@@ -12,9 +13,9 @@ from typing import Any
 
 import dagster as dg
 
-from fire_exposure import budget
+from fire_exposure import budget, catchup
 from fire_exposure.orchestration import alerts, steps
-from fire_exposure.orchestration.asset_checks import ALL_CHECKS, DAILY
+from fire_exposure.orchestration.asset_checks import ALL_CHECKS, DAILY, SP_CHECKS
 from fire_exposure.orchestration.resources import (
     Alerts,
     Database,
@@ -198,6 +199,9 @@ daily_job = dg.define_asset_job(
     "daily_assets", selection=[firms_raw, hotspots, exposure_daily]
 )
 osm_job = dg.define_asset_job("osm_buildings_job", selection=[osm_buildings])
+sp_catchup_job = dg.define_asset_job(
+    "sp_catchup_assets", selection=[firms_raw, hotspots, exposure_daily]
+)
 
 DAILY_LOOKBACK = 5
 
@@ -215,6 +219,40 @@ def daily_refresh(context: dg.ScheduleEvaluationContext) -> Iterator[dg.RunReque
     for back in range(DAILY_LOOKBACK, 0, -1):
         key = (today - timedelta(days=back)).isoformat()
         yield dg.RunRequest(run_key=f"{key}@{today.isoformat()}", partition_key=key)
+
+
+@dg.schedule(
+    name="sp_catchup",
+    cron_schedule="23 4 * * 0",
+    execution_timezone="UTC",
+    job=sp_catchup_job,
+)
+def sp_catchup(
+    context: dg.ScheduleEvaluationContext,
+    database: Database,
+    firms_key: FirmsKey,
+    paths: DataPaths,
+    opener: dg.ResourceParam[Opener | None],
+) -> Iterator[dg.RunRequest]:
+    """Request the oldest dates whose NRT slices SP now covers, at most 60.
+
+    The run key carries the tick date, so a date that is still due is requested
+    again the next Sunday. The partition run routes to SP inside `fetch_firms`.
+    """
+    tick = context.scheduled_execution_time or datetime.now(UTC)
+    today = tick.astimezone(UTC).date()
+    with steps.failures_scrubbed(_secrets(database, firms_key)):
+        due = steps.sp_due_dates(
+            database.dsn,
+            key=firms_key.map_key,
+            opener=opener,
+            paths=paths.get_paths(),
+        )[: catchup.SP_CATCHUP_MAX_DATES]
+    for day in due:
+        yield dg.RunRequest(
+            run_key=f"sp:{day.isoformat()}@{today.isoformat()}",
+            partition_key=day.isoformat(),
+        )
 
 
 # A ceiling above the roughly 1 GB extract, not an override of the gate.
@@ -245,9 +283,9 @@ RESOURCES: dict[str, Any] = {
 
 defs = dg.Definitions(
     assets=ALL_ASSETS,
-    asset_checks=ALL_CHECKS,
-    jobs=[daily_job, osm_job],
-    schedules=[daily_refresh, osm_monthly],
+    asset_checks=[*ALL_CHECKS, *SP_CHECKS],
+    jobs=[daily_job, osm_job, sp_catchup_job],
+    schedules=[daily_refresh, osm_monthly, sp_catchup],
     sensors=[alerts.run_failure_alert, alerts.kuma_heartbeat],
     resources=RESOURCES,
 )

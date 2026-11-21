@@ -13,7 +13,7 @@ import dagster as dg
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from fire_exposure import budget, db, landing, runlog
+from fire_exposure import budget, catchup, db, landing, runlog
 from fire_exposure.cli import hotspots as cli_hotspots
 from fire_exposure.config import Paths
 from fire_exposure.exposure import DEFAULT_PROFILE, ExposureResult, compute_exposure
@@ -138,6 +138,22 @@ def fetch_firms(
                 "bytes": landed.size,
             }
             logger.info("%s landed %s", sensor, landed.relative_path)
+
+
+def sp_due_dates(
+    dsn: str,
+    *,
+    key: str,
+    opener: Callable[..., Any] | None,
+    paths: Paths,
+) -> list[date]:
+    """The dates with an NRT slice that SP now covers, oldest first.
+
+    The availability table is fetched once, through the daily cache.
+    """
+    availability = firms.availability(key, opener, paths.interim / "firms")
+    with db.connect(dsn) as conn:
+        return catchup.sp_due(conn, availability, AREA_KEY)
 
 
 def load_hotspots(
