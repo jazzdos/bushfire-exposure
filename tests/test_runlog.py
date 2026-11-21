@@ -246,3 +246,53 @@ def test_mark_abandoned_returns_count(db_dsn: str) -> None:
     assert runlog.mark_abandoned(conn) == 2
     assert runlog.mark_abandoned(conn) == 0
     conn.close()
+
+
+@pytest.mark.db
+def test_merge_counts_merges_top_level_keys(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    run = runlog.start(conn, "manual", DAY, environ={})
+    runlog.merge_counts(conn, run.run_id, {"a": {"1000": 1}})
+    runlog.merge_counts(conn, run.run_id, {"b": 2})
+    assert fetch_run(conn, run.run_id)["counts"] == {"a": {"1000": 1}, "b": 2}
+    runlog.merge_counts(conn, run.run_id, {"a": {"5000": 3}})
+    assert fetch_run(conn, run.run_id)["counts"] == {"a": {"5000": 3}, "b": 2}
+    assert run.counts == {}
+    conn.close()
+
+
+@pytest.mark.db
+def test_merge_counts_rolls_back_with_caller_transaction(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    run = runlog.start(conn, "manual", DAY, environ={})
+    with pytest.raises(RuntimeError):
+        with conn.transaction():
+            runlog.merge_counts(conn, run.run_id, {"x": 1})
+            raise RuntimeError("boom")
+    assert fetch_run(conn, run.run_id)["counts"] == {}
+    conn.close()
+
+
+@pytest.mark.db
+def test_merge_counts_unknown_run_raises(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    with pytest.raises(LookupError):
+        runlog.merge_counts(conn, str(uuid.uuid4()), {"x": 1})
+    conn.close()
+
+
+@pytest.mark.db
+def test_finish_keeps_merged_keys_present_in_run_counts(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    run = runlog.start(conn, "manual", DAY, environ={})
+    runlog.merge_counts(conn, run.run_id, {"x": 1})
+    run.counts.update({"x": 1, "y": 2})
+    runlog.finish(conn, run)
+    row = fetch_run(conn, run.run_id)
+    assert row["counts"] == {"x": 1, "y": 2}
+    assert row["status"] == "succeeded"
+    conn.close()
