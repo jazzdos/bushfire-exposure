@@ -1,0 +1,22 @@
+# Adapted from accu-tracker/system/accu-tracker.service at 83ebcc8
+[Unit]
+Description=fire-exposure Dagster stack
+OnFailure=fire-exposure-alert@%n.service
+
+[Service]
+Type=exec
+WorkingDirectory=%h/projects/fire-exposure/current
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+LoadCredential=op-service-account-token:%h/.config/credstore/op-service-account-token
+ExecStart=/bin/sh -ec 'OP_SERVICE_ACCOUNT_TOKEN="$$(cat "$$CREDENTIALS_DIRECTORY/op-service-account-token")"; \
+    FIRE_EXPOSURE_RELEASE="$$(basename "$$(pwd -P)")"; \
+    FIRE_EXPOSURE_UID="$$(id -u)"; FIRE_EXPOSURE_GID="$$(id -g)"; \
+    export OP_SERVICE_ACCOUNT_TOKEN FIRE_EXPOSURE_RELEASE FIRE_EXPOSURE_UID FIRE_EXPOSURE_GID; \
+    exec op run --env-file .env.tpl -- docker compose -p fire-exposure -f deploy/compose.yaml up'
+TimeoutStopSec=120
+SuccessExitStatus=130 143
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

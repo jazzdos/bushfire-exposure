@@ -1,0 +1,51 @@
+# Dagster instance config, bind-mounted read-only at
+# /opt/dagster/dagster_home/dagster.yaml in the code, webserver and daemon containers.
+
+# Run, event log and schedule storage all live in the dagster database on the
+# postgis service. The password comes from PGPASSWORD, which compose sets from
+# POSTGRES_PASSWORD; it never appears in this file.
+storage:
+  postgres:
+    postgres_db:
+      username: postgres
+      password:
+        env: PGPASSWORD
+      hostname: postgis
+      db_name: dagster
+      port: 5432
+
+# The default launcher starts each run in the code server container. A
+# Docker-based launcher would need the Docker socket, which no service mounts.
+run_launcher:
+  module: dagster._core.launcher
+  class: DefaultRunLauncher
+
+# At most two runs at once, and never two runs of the same partition.
+run_coordinator:
+  module: dagster._core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 2
+    tag_concurrency_limits:
+      - key: dagster/partition
+        limit: 1
+        value:
+          applyLimitPerUniqueValue: true
+
+compute_logs:
+  module: dagster._core.storage.local_compute_log_manager
+  class: LocalComputeLogManager
+  config:
+    base_dir: /mnt/data/fire-exposure/dagster/compute-logs
+
+local_artifact_storage:
+  module: dagster._core.storage.root
+  class: LocalArtifactStorage
+  config:
+    base_dir: /mnt/data/fire-exposure/dagster/storage
+
+telemetry:
+  enabled: false
+
+nux:
+  enabled: false

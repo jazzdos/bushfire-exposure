@@ -1,0 +1,149 @@
+# The fire-exposure stack on luminosity: PostGIS, the Dagster code server,
+# the Dagster webserver and the Dagster daemon. fire-exposure.service runs it
+# from ~/projects/fire-exposure/current; deploy/ship.sh builds the image.
+name: fire-exposure
+
+# Compose interpolates every value in the file, so these guards make each
+# compose call fail early when a non-secret value is missing or empty. An
+# empty FIRE_EXPOSURE_BIND_ADDR would otherwise publish port 3000 on every
+# address. Secrets are never guarded here: `config` would print them.
+x-required:
+  release: ${FIRE_EXPOSURE_RELEASE:?FIRE_EXPOSURE_RELEASE must be the commit sha of the release}
+  uid: ${FIRE_EXPOSURE_UID:?FIRE_EXPOSURE_UID must be the uid of the luminosity login user}
+  gid: ${FIRE_EXPOSURE_GID:?FIRE_EXPOSURE_GID must be the gid of the luminosity login user}
+  bind-addr: ${FIRE_EXPOSURE_BIND_ADDR:?FIRE_EXPOSURE_BIND_ADDR is empty; refusing to publish port 3000 on every address}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+# DAGSTER_HOME is a tmpfs with mode 1777, so the container can write to it
+# whatever uid it runs as. dagster.yaml is bind-mounted read-only inside it.
+# Dagster keeps only scratch telemetry files there, and nothing in it needs
+# to survive a restart.
+x-dagster-home: &dagster-home
+  type: tmpfs
+  target: /opt/dagster/dagster_home
+  tmpfs:
+    size: 67108864
+    mode: 01777
+
+x-dagster-env: &dagster-env
+  DAGSTER_HOME: /opt/dagster/dagster_home
+  HOME: /opt/dagster/dagster_home
+  PGPASSWORD: ${POSTGRES_PASSWORD}
+
+services:
+  postgis:
+    # Same image and digest as scripts/db-up.
+    image: postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - work_mem=32MB
+      - -c
+      - maintenance_work_mem=256MB
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - /mnt/data/fire-exposure/pg:/var/lib/postgresql/data
+      - ./postgis/init.sql:/docker-entrypoint-initdb.d/20-fire-exposure.sql:ro
+    shm_size: 256m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    mem_limit: 2g
+    cpus: 1.0
+    restart: unless-stopped
+    logging: *logging
+
+  code:
+    image: fire-exposure:${FIRE_EXPOSURE_RELEASE}
+    user: "${FIRE_EXPOSURE_UID}:${FIRE_EXPOSURE_GID}"
+    environment:
+      <<: *dagster-env
+      FIRE_EXPOSURE_DSN: postgresql://postgres@postgis:5432/exposure
+      FIRMS_MAP_KEY: ${FIRMS_MAP_KEY}
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
+      KUMA_PUSH_URL: ${KUMA_PUSH_URL}
+      FIRE_EXPOSURE_DATA_ROOT: /mnt/data/fire-exposure
+      FIRE_EXPOSURE_LOG_ROOT: /logs
+    volumes:
+      - *dagster-home
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - /mnt/data/fire-exposure:/mnt/data/fire-exposure
+      - ${HOME}/logs/fire-exposure:/logs
+    depends_on:
+      postgis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    mem_limit: 4g
+    cpus: 1.5
+    restart: unless-stopped
+    logging: *logging
+
+  dagster-webserver:
+    image: fire-exposure:${FIRE_EXPOSURE_RELEASE}
+    user: "${FIRE_EXPOSURE_UID}:${FIRE_EXPOSURE_GID}"
+    command:
+      - dagster-webserver
+      - -h
+      - 0.0.0.0
+      - -p
+      - "3000"
+      - -w
+      - /opt/dagster/workspace.yaml
+    environment:
+      <<: *dagster-env
+    ports:
+      - "${FIRE_EXPOSURE_BIND_ADDR}:3000:3000"
+    volumes:
+      - *dagster-home
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.yaml:/opt/dagster/workspace.yaml:ro
+      - /mnt/data/fire-exposure/dagster:/mnt/data/fire-exposure/dagster
+    depends_on:
+      postgis:
+        condition: service_healthy
+      code:
+        condition: service_healthy
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+    logging: *logging
+
+  dagster-daemon:
+    image: fire-exposure:${FIRE_EXPOSURE_RELEASE}
+    user: "${FIRE_EXPOSURE_UID}:${FIRE_EXPOSURE_GID}"
+    command:
+      - dagster-daemon
+      - run
+      - -w
+      - /opt/dagster/workspace.yaml
+    environment:
+      <<: *dagster-env
+    volumes:
+      - *dagster-home
+      - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+      - ./workspace.yaml:/opt/dagster/workspace.yaml:ro
+      - /mnt/data/fire-exposure/dagster:/mnt/data/fire-exposure/dagster
+    depends_on:
+      postgis:
+        condition: service_healthy
+      code:
+        condition: service_healthy
+    mem_limit: 512m
+    cpus: 0.5
+    restart: unless-stopped
+    logging: *logging
