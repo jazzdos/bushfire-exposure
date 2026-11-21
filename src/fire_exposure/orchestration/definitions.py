@@ -1,9 +1,12 @@
-"""Dagster definitions: five assets, eight asset checks, three jobs, three
+"""Dagster definitions: five assets, eight asset checks, four jobs, four
 schedules and two sensors.
 
 The asset checks sit on `hotspots` and `exposure_daily`; the daily job selects
 them with its assets. The SP catch-up job reuses the daily assets; its schedule
-requests the dates whose NRT data SP now covers. The schedules and sensors ship
+requests the dates whose NRT data SP now covers. The DEA verify job is a plain
+op: it succeeds on advisory or missed outcomes and reports them as warnings and
+output metadata, so only an unexpected error fails the run and raises the alert.
+Its weekly schedule requests the tick date. The schedules and sensors ship
 stopped; a later story turns them on.
 """
 
@@ -13,7 +16,7 @@ from typing import Any
 
 import dagster as dg
 
-from fire_exposure import budget, catchup
+from fire_exposure import budget, catchup, verify
 from fire_exposure.orchestration import alerts, steps
 from fire_exposure.orchestration.asset_checks import ALL_CHECKS, DAILY, SP_CHECKS
 from fire_exposure.orchestration.resources import (
@@ -192,6 +195,61 @@ def exposure_daily(
         return dg.MaterializeResult(metadata=metadata)
 
 
+class VerifyDeaConfig(dg.Config):
+    """Run config for the DEA verify op; `run_date` defaults to today (UTC)."""
+
+    run_date: str | None = None
+
+
+@dg.op
+def verify_dea(
+    context: dg.OpExecutionContext,
+    config: VerifyDeaConfig,
+    database: Database,
+    paths: DataPaths,
+    opener: dg.ResourceParam[Opener | None],
+) -> None:
+    """Verify FIRMS VIIRS detections against DEA; advisory outcomes do not fail."""
+    with steps.failures_scrubbed(_secrets(database)):
+        run_date = (
+            date.fromisoformat(config.run_date)
+            if config.run_date
+            else datetime.now(UTC).date()
+        )
+        result = steps.verify_dea(
+            database.dsn, run_date, paths=paths.get_paths(), opener=opener
+        )
+    for row in result.rows:
+        if row.outcome != verify.OUTCOME_PASS:
+            context.log.warning(
+                "DEA verify %s window %s is %s (match rate %s)",
+                row.sensor,
+                row.window_start,
+                row.outcome,
+                "n/a" if row.match_rate is None else f"{row.match_rate:.3f}",
+            )
+    context.add_output_metadata(
+        {
+            "run_id": result.run_id,
+            "outcomes": dg.MetadataValue.json(
+                [
+                    {
+                        "window_start": str(r.window_start),
+                        "sensor": r.sensor,
+                        "outcome": r.outcome,
+                    }
+                    for r in result.rows
+                ]
+            ),
+        }
+    )
+
+
+@dg.job
+def verify_dea_job() -> None:
+    verify_dea()
+
+
 ALL_ASSETS = [abs_layers, osm_buildings, firms_raw, hotspots, exposure_daily]
 
 # Dagster infers the job's partitioning from the selected assets.
@@ -255,6 +313,22 @@ def sp_catchup(
         )
 
 
+@dg.schedule(
+    name="verify_dea_weekly",
+    cron_schedule="13 3 * * 1",
+    execution_timezone="UTC",
+    job=verify_dea_job,
+)
+def verify_dea_weekly(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+    """Request one verification for the tick's UTC date, on Monday morning."""
+    tick = context.scheduled_execution_time or datetime.now(UTC)
+    today = tick.astimezone(UTC).date().isoformat()
+    return dg.RunRequest(
+        run_key=f"verify-dea:{today}",
+        run_config={"ops": {"verify_dea": {"config": {"run_date": today}}}},
+    )
+
+
 # A ceiling above the roughly 1 GB extract, not an override of the gate.
 OSM_MONTHLY_THRESHOLD_MB = 1500.0
 
@@ -284,8 +358,8 @@ RESOURCES: dict[str, Any] = {
 defs = dg.Definitions(
     assets=ALL_ASSETS,
     asset_checks=[*ALL_CHECKS, *SP_CHECKS],
-    jobs=[daily_job, osm_job, sp_catchup_job],
-    schedules=[daily_refresh, osm_monthly, sp_catchup],
+    jobs=[daily_job, osm_job, sp_catchup_job, verify_dea_job],
+    schedules=[daily_refresh, osm_monthly, sp_catchup, verify_dea_weekly],
     sensors=[alerts.run_failure_alert, alerts.kuma_heartbeat],
     resources=RESOURCES,
 )

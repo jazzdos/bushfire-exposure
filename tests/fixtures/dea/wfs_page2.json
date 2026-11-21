@@ -1,0 +1,19 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "hotspots.3",
+      "geometry": {"type": "Point", "coordinates": [121.9, -30.8]},
+      "properties": {
+        "id": 3,
+        "datetime": "2026-11-17T17:45:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 90,
+        "power": 12.5
+      }
+    }
+  ]
+}
