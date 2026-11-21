@@ -263,8 +263,55 @@ def test_hotspot_field_order() -> None:
     assert [f.name for f in dataclasses.fields(Hotspot)] == [
         "lon", "lat", "acquired_at", "instrument", "satellite", "confidence_pct",
         "confidence_raw", "frp", "scan", "track", "daynight", "version", "type",
-        "hotspot_id",
+        "bright_ti4", "bright_ti5", "brightness", "bright_t31", "hotspot_id",
     ]  # fmt: skip
+
+
+def csv_cells(text: str) -> list[dict[str, str]]:
+    return list(csv.DictReader(text.splitlines()))
+
+
+@pytest.mark.parametrize(
+    ("source", "name"), [("VIIRS_NOAA20_NRT", NRT), ("VIIRS_NOAA20_SP", SP)]
+)
+def test_viirs_fixtures_brightness(source: str, name: str) -> None:
+    text = read(name)
+    spots = parse_hotspots(source, text)
+    cells = csv_cells(text)
+    assert spots and len(spots) == len(cells)
+    for spot, cell in zip(spots, cells, strict=True):
+        assert spot.bright_ti4 == float(cell["bright_ti4"])
+        assert spot.bright_ti5 == float(cell["bright_ti5"])
+        assert spot.brightness is None
+        assert spot.bright_t31 is None
+
+
+def test_modis_fixture_brightness() -> None:
+    text = read(MODIS)
+    spots = parse_hotspots("MODIS_SP", text)
+    cells = csv_cells(text)
+    assert spots and len(spots) == len(cells)
+    for spot, cell in zip(spots, cells, strict=True):
+        assert spot.brightness == float(cell["brightness"])
+        assert spot.bright_t31 == float(cell["bright_t31"])
+        assert spot.bright_ti4 is None
+        assert spot.bright_ti5 is None
+
+
+@pytest.mark.parametrize(
+    ("source", "column"),
+    [
+        ("VIIRS_NOAA20_SP", "bright_ti4"),
+        ("VIIRS_NOAA20_SP", "bright_ti5"),
+        ("MODIS_SP", "brightness"),
+        ("MODIS_SP", "bright_t31"),
+    ],
+)
+def test_bad_brightness_cell_raises(source: str, column: str) -> None:
+    with pytest.raises(FirmsRowError) as info:
+        parse_hotspots(source, make_csv(source, **{column: "hot"}))
+    assert "line 2" in str(info.value)
+    assert column in str(info.value)
 
 
 def test_unknown_source_raises_value_error() -> None:

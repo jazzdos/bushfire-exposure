@@ -47,7 +47,18 @@ def make_row(
     confidence_raw: str = "n",
     confidence_pct: float = 50.0,
     tz: timezone = UTC,
+    bright_ti4: float | None = None,
+    bright_ti5: float | None = None,
+    brightness: float | None = None,
+    bright_t31: float | None = None,
 ) -> Hotspot:
+    if bright_ti4 is bright_ti5 is brightness is bright_t31 is None:
+        if instrument == "MODIS":
+            brightness = 340.0 + i / 10
+            bright_t31 = 295.0 + i / 10
+        else:
+            bright_ti4 = 330.0 + i / 10
+            bright_ti5 = 300.0 + i / 10
     at = datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC).astimezone(tz)
     lon = 116.0 + i / 100
     lat = -31.9
@@ -65,6 +76,10 @@ def make_row(
         daynight="D",
         version=version,
         type=type_,
+        bright_ti4=bright_ti4,
+        bright_ti5=bright_ti5,
+        brightness=brightness,
+        bright_t31=bright_t31,
         hotspot_id=hotspot_id(
             lon=lon,
             lat=lat,
@@ -199,6 +214,15 @@ def test_validate_slice_rejects_conflicting_duplicates() -> None:
         validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
     assert first.hotspot_id in str(info.value)
     assert "frp" in str(info.value)
+
+
+def test_validate_slice_names_bright_ti4_in_conflict() -> None:
+    first, second = make_row(1, bright_ti4=330.0), make_row(1, bright_ti4=331.0)
+    with pytest.raises(DuplicateHotspotError) as info:
+        validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
+    assert first.hotspot_id in str(info.value)
+    assert "bright_ti4" in str(info.value)
+    assert "frp" not in str(info.value)
 
 
 def test_date_lock_key() -> None:
@@ -547,3 +571,116 @@ def test_date_lock_does_not_block_other_date(
         if t is not None:
             t.join(10.0)
         b.close()
+
+
+# ---- brightness columns ----
+
+BRIGHT_COLUMNS = ("bright_ti4", "bright_ti5", "brightness", "bright_t31")
+
+
+def modis_rows(ids_: tuple[int, ...] = (4, 5)) -> list[Hotspot]:
+    return [
+        make_row(
+            i,
+            instrument="MODIS",
+            satellite="Terra",
+            confidence_raw="50",
+            confidence_pct=50.0,
+        )
+        for i in ids_
+    ]
+
+
+def load_mixed(
+    conn: psycopg.Connection[Any], tag: str = "a"
+) -> tuple[list[Hotspot], list[Hotspot]]:
+    viirs = [make_row(i) for i in (1, 2, 3)]
+    modis = modis_rows()
+    replace_slice(conn, SENSOR, DAY, nrt_meta(tag), viirs)
+    replace_slice(conn, "MODIS", DAY, nrt_meta(tag, sensor="MODIS"), modis)
+    return viirs, modis
+
+
+@pytest.mark.db
+def test_brightness_round_trips(conn: psycopg.Connection[Any]) -> None:
+    viirs, modis = load_mixed(conn)
+    stored = {
+        r[0]: r[1:]
+        for r in conn.execute(
+            "SELECT hotspot_id, bright_ti4, bright_ti5, brightness, bright_t31 "
+            "FROM core.hotspot"
+        )
+    }
+    assert len(stored) == len(viirs) + len(modis)
+    for row in (*viirs, *modis):
+        assert stored[row.hotspot_id] == (
+            row.bright_ti4,
+            row.bright_ti5,
+            row.brightness,
+            row.bright_t31,
+        )
+    assert all(r.brightness is None and r.bright_t31 is None for r in viirs)
+    assert all(r.bright_ti4 is None and r.bright_ti5 is None for r in modis)
+
+
+@pytest.mark.db
+def test_brightness_checksum_stable_on_reload(conn: psycopg.Connection[Any]) -> None:
+    viirs, modis = load_mixed(conn)
+    cols = {
+        r[0]
+        for r in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'core' AND table_name = 'hotspot'"
+        )
+    }
+    assert set(BRIGHT_COLUMNS) <= cols
+    before = checksum(conn)
+    replayed = replace_slice(conn, SENSOR, DAY, nrt_meta("a"), viirs)
+    assert replayed.action == "unchanged"
+    assert checksum(conn) == before
+    replaced = replace_slice(conn, SENSOR, DAY, nrt_meta("b"), viirs)
+    assert replaced.action == "replaced"
+    replaced = replace_slice(conn, "MODIS", DAY, nrt_meta("b", sensor="MODIS"), modis)
+    assert replaced.action == "replaced"
+    assert checksum(conn) == before
+
+
+_COPY_ROW = (
+    "INSERT INTO core.hotspot (hotspot_id, sensor, utc_date, longitude, latitude, "
+    "acquired_at, instrument, satellite, confidence, confidence_pct, frp, scan, "
+    "track, daynight, version, type, bright_ti4, bright_ti5, brightness, "
+    "bright_t31, geom) "
+    "SELECT %s, sensor, utc_date, longitude, latitude, acquired_at, instrument, "
+    "satellite, confidence, confidence_pct, frp, scan, track, daynight, version, "
+    "type, {values}, geom FROM core.hotspot WHERE hotspot_id = %s"
+)
+
+
+@pytest.mark.db
+def test_check_rejects_both_pairs(conn: psycopg.Connection[Any]) -> None:
+    row = make_row(1)
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [row])
+
+    def insert(new_id: str, values: str) -> None:
+        conn.execute(_COPY_ROW.format(values=values), (new_id, row.hotspot_id))
+
+    with pytest.raises(psycopg.errors.CheckViolation) as info:
+        insert("a" * 40, "1, NULL, 1, NULL")
+    assert "hotspot_brightness_family_check" in str(info.value)
+    assert count(conn) == 1
+
+    insert("b" * 40, "1, 2, NULL, NULL")
+    insert("c" * 40, "NULL, NULL, NULL, NULL")
+    assert count(conn) == 3
+
+
+@pytest.mark.db
+def test_brightness_migration_order(conn: psycopg.Connection[Any]) -> None:
+    versions = [
+        r[0]
+        for r in conn.execute(
+            "SELECT version FROM meta.schema_migrations ORDER BY version"
+        )
+    ]
+    assert 1001 in versions and 3801 in versions
+    assert versions.index(1001) < versions.index(3801)

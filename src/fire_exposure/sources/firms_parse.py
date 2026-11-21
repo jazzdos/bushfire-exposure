@@ -75,6 +75,10 @@ class Hotspot:
     daynight: str
     version: str
     type: int | None
+    bright_ti4: float | None
+    bright_ti5: float | None
+    brightness: float | None
+    bright_t31: float | None
     hotspot_id: str
 
 
@@ -203,6 +207,19 @@ def parse_hotspots(source: str, text: str) -> list[Hotspot]:
                 raise _row_error(
                     line, "type", f"expected an integer, got {get('type')!r}"
                 ) from None
+        viirs = family == "VIIRS"
+        bright_ti4 = (
+            _parse_float(line, "bright_ti4", get("bright_ti4")) if viirs else None
+        )
+        bright_ti5 = (
+            _parse_float(line, "bright_ti5", get("bright_ti5")) if viirs else None
+        )
+        brightness = (
+            None if viirs else _parse_float(line, "brightness", get("brightness"))
+        )
+        bright_t31 = (
+            None if viirs else _parse_float(line, "bright_t31", get("bright_t31"))
+        )
         confidence_raw = get("confidence")
         hotspots.append(
             Hotspot(
@@ -219,6 +236,10 @@ def parse_hotspots(source: str, text: str) -> list[Hotspot]:
                 daynight=get("daynight"),
                 version=get("version"),
                 type=type_,
+                bright_ti4=bright_ti4,
+                bright_ti5=bright_ti5,
+                brightness=brightness,
+                bright_t31=bright_t31,
                 hotspot_id=hotspot_id(
                     lon=lon,
                     lat=lat,
