@@ -114,3 +114,10 @@ def test_dsn_matches_conftest_default() -> None:
     )
     assert match is not None
     assert _job()["env"]["FIRE_EXPOSURE_TEST_DSN"] == match.group(1)
+
+
+def test_osmium_installed_before_pytest() -> None:
+    runs = [step["run"] for step in _job()["steps"] if "run" in step]
+    installs = [i for i, run in enumerate(runs) if "osmium-tool" in run]
+    assert len(installs) == 1
+    assert installs[0] < runs.index("uv run --no-sync pytest -q")

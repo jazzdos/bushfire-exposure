@@ -18,6 +18,9 @@
 # image as `scripts/db-up`, and port 55432 matches the default DSN in
 # `tests/conftest.py`.
 #
+# osmium-tool is installed from the Ubuntu archive because the OSM tests shell
+# out to `osmium` and fail, never skip, when it is missing.
+#
 # Live tests are not run here: pyproject.toml already deselects the live
 # marker, and this workflow is given no API key of any kind.
 
@@ -72,6 +75,9 @@ jobs:
 
       - name: Install the project
         run: uv sync --locked
+
+      - name: Install osmium-tool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends osmium-tool
 
       - name: ruff check
         run: uv run --no-sync ruff check
