@@ -1,0 +1,7 @@
+# The webserver and the daemon load code from the code service's gRPC server
+# (the image CMD, port 4000). Neither imports fire_exposure itself.
+load_from:
+  - grpc_server:
+      host: code
+      port: 4000
+      location_name: fire_exposure
