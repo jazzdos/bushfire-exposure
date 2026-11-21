@@ -1,0 +1,34 @@
+# Data checks. Each [checks.<name>] needs sql/checks/<name>.sql, a query that
+# returns the violating rows. See checks.py for the format and exit codes.
+
+[checks.srid_not_9473]
+severity = "blocking"
+description = "A geometry column in meta, core, ref or mart is not stored in EPSG:9473."
+
+[checks.buildings_exposed_above_poa_buildings]
+severity = "blocking"
+description = "A mart row counts more exposed buildings than the Postal Area has buildings in that version."
+
+[checks.nrt_slice_after_sp_fetch]
+severity = "advisory"
+description = "A sensor-day slice still holds NRT data although an SP file for it has been fetched."
+
+[checks.hotspot_count_above_p99]
+severity = "advisory"
+description = "A sensor's hotspot count for the date is above the percentile of its earlier daily counts."
+[checks.hotspot_count_above_p99.params]
+percentile = 0.99
+min_history_days = 30
+
+[checks.exposure_change_vs_previous_date]
+severity = "advisory"
+description = "Buildings exposed in a Postal Area and radius changed sharply from the previous date."
+[checks.exposure_change_vs_previous_date.params]
+min_ratio = 10
+min_abs_change = 500
+
+[checks.low_buildings_per_dwelling]
+severity = "advisory"
+description = "OSM buildings per ABS dwelling exposed is below the minimum, which suggests missing OSM coverage."
+[checks.low_buildings_per_dwelling.params]
+min_ratio = 0.3
