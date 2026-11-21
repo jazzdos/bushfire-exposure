@@ -1,0 +1,198 @@
+<!doctype html>
+<!-- Adapted from Bushfire/src/bushfire/warning/webmap.py at 4fcbdce -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bushfire exposure</title>
+<link href="__MAPLIBRE_CSS__" rel="stylesheet">
+<script src="__MAPLIBRE_JS__"></script>
+<style>
+  :root { --fg: #1f2328; --bg: #ffffff; --muted: #59636e; --line: #d1d9e0; --panel: rgba(255,255,255,.92); }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6edf3; --bg: #0d1117; --muted: #9198a1; --line: #3d444d; --panel: rgba(13,17,23,.92); }
+  }
+  html { background: var(--bg); color: var(--fg); }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; }
+  a { color: inherit; }
+  header, footer { padding: 16px; max-width: 60rem; margin-inline: auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.125rem; margin: 16px 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 0.875rem; }
+  .notice { font-weight: 600; }
+  #controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 16px 8px; max-width: 60rem; margin-inline: auto; }
+  #controls button { font: inherit; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+  #controls button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  #mapwrap { position: relative; height: 65vh; min-height: 320px; }
+  #map { position: absolute; inset: 0; }
+  #legend { position: absolute; left: 8px; bottom: 24px; background: var(--panel); color: var(--fg); padding: 8px 10px; border-radius: 6px; font-size: 0.75rem; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  #legend div { display: flex; align-items: center; margin: 2px 0; }
+  #legend span.sw { width: 14px; height: 14px; margin-right: 6px; border: 1px solid #555; }
+  .maplibregl-popup-content { color: #1f2328; font: 0.875rem/1.4 system-ui, sans-serif; }
+  ul.links { padding-left: 20px; margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bushfire exposure, Western Australia</h1>
+  <p id="date-line">__HEADER__</p>
+  __NOTICE__
+  <p class="muted">Counts are buildings from OpenStreetMap near passing hotspots, not warnings.</p>
+</header>
+<div id="controls" role="group" aria-label="Distance from a hotspot"></div>
+<div id="mapwrap">
+  <div id="map"></div>
+  <div id="legend"></div>
+</div>
+<footer>
+  <h2>Downloads</h2>
+  <ul class="links">
+    <li><a href="data/exposure_latest.csv">Exposure by postcode (CSV)</a></li>
+    <li><a href="data/exposure_latest.geojson">Exposure by postcode (GeoJSON)</a></li>
+    <li><a href="data/buffers_latest.geojson">Hotspot buffers (GeoJSON)</a></li>
+    <li><a href="status.html">Pipeline status</a></li>
+  </ul>
+  <h2>Sources</h2>
+  <p class="muted">Map tiles and building counts: &copy; OpenStreetMap contributors, available under the ODbL (<a href="https://www.openstreetmap.org/copyright">copyright</a>).</p>
+  <p class="muted">Fire detections: NASA FIRMS (LANCE/EOSDIS).</p>
+  <p class="muted">Postal Areas and dwelling counts: Australian Bureau of Statistics, CC BY 4.0.</p>
+  <p class="muted">DEA Hotspots (Geoscience Australia, CC BY 4.0) are used only to check the FIRMS feed; see the status page.</p>
+</footer>
+<script id="config" type="application/json">__CONFIG_JSON__</script>
+<script id="hotspots" type="application/json">__HOTSPOTS_JSON__</script>
+<script>
+(function () {
+  var CONFIG = JSON.parse(document.getElementById('config').textContent);
+  var HOTSPOTS = JSON.parse(document.getElementById('hotspots').textContent);
+  var RADII = CONFIG.radii;
+  var BREAKS = [0, 1, 10, 100, 1000];
+  var COLOURS = ['#f1eef6', '#fed976', '#fd8d3c', '#e31a1c', '#800026'];
+  var LABELS = ['0', '1 to 9', '10 to 99', '100 to 999', '1000 or more'];
+  var radius = RADII[0];
+
+  var perth = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Australia/Perth', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
+  function awst(iso) { return perth.format(new Date(iso)).replace(',', '') + ' AWST'; }
+
+  function popup(lines) {
+    var box = document.createElement('div');
+    lines.forEach(function (line) {
+      var row = document.createElement('div');
+      row.textContent = line;
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  var map = new maplibregl.Map({
+    container: 'map',
+    style: {
+      version: 8,
+      sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+                        tileSize: 256, attribution: '© OpenStreetMap contributors' } },
+      layers: [{ id: 'osm', type: 'raster', source: 'osm' }]
+    },
+    center: [121.0, -26.0], zoom: 4
+  });
+  map.addControl(new maplibregl.NavigationControl());
+
+  function radiusFilter() { return ['==', ['get', 'radius_m'], radius]; }
+
+  function setRadius(value) {
+    radius = value;
+    if (map.getLayer('exposure-fill')) map.setFilter('exposure-fill', radiusFilter());
+    if (map.getLayer('buffers-line')) map.setFilter('buffers-line', radiusFilter());
+    var buttons = document.querySelectorAll('#controls button');
+    buttons.forEach(function (b) {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.radius) === radius));
+    });
+  }
+
+  var controls = document.getElementById('controls');
+  var label = document.createElement('span');
+  label.textContent = 'Distance from a hotspot:';
+  controls.appendChild(label);
+  RADII.forEach(function (r) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.radius = String(r);
+    b.textContent = r >= 1000 ? (r / 1000) + ' km' : r + ' m';
+    b.addEventListener('click', function () { setRadius(r); });
+    controls.appendChild(b);
+  });
+
+  var legend = document.getElementById('legend');
+  var title = document.createElement('div');
+  title.textContent = 'Buildings exposed';
+  legend.appendChild(title);
+  COLOURS.forEach(function (colour, i) {
+    var row = document.createElement('div');
+    var sw = document.createElement('span');
+    sw.className = 'sw';
+    sw.style.background = colour;
+    row.appendChild(sw);
+    row.appendChild(document.createTextNode(LABELS[i]));
+    legend.appendChild(row);
+  });
+
+  map.on('load', function () {
+    var step = ['step', ['get', 'buildings_exposed'], COLOURS[0]];
+    for (var i = 1; i < BREAKS.length; i++) step.push(BREAKS[i], COLOURS[i]);
+    map.addSource('exposure', { type: 'geojson', data: 'data/exposure_latest.geojson' });
+    map.addSource('buffers', { type: 'geojson', data: 'data/buffers_latest.geojson' });
+    map.addSource('hotspots', { type: 'geojson', data: HOTSPOTS });
+    map.addLayer({ id: 'exposure-fill', type: 'fill', source: 'exposure', filter: radiusFilter(),
+      paint: { 'fill-color': step, 'fill-opacity': 0.6 } });
+    map.addLayer({ id: 'exposure-line', type: 'line', source: 'exposure', filter: radiusFilter(),
+      paint: { 'line-color': '#555555', 'line-width': 0.5 } });
+    map.addLayer({ id: 'buffers-line', type: 'line', source: 'buffers', filter: radiusFilter(),
+      paint: { 'line-color': '#b30000', 'line-width': 2 } });
+    map.addLayer({ id: 'hotspots-circle', type: 'circle', source: 'hotspots',
+      paint: { 'circle-radius': 4, 'circle-color': '#e31a1c', 'circle-stroke-color': '#ffffff',
+               'circle-stroke-width': 1 } });
+    setRadius(radius);
+
+    var coords = HOTSPOTS.features.map(function (f) { return f.geometry.coordinates; });
+    if (coords.length) {
+      var bounds = coords.reduce(function (b, c) { return b.extend(c); },
+        new maplibregl.LngLatBounds(coords[0], coords[0]));
+      map.fitBounds(bounds, { padding: 60, maxZoom: 9, duration: 0 });
+    }
+
+    // Registered first so it can mark the click as handled before the fill sees it.
+    map.on('click', 'hotspots-circle', function (e) {
+      if (!e.features || !e.features.length) return;
+      e.preventDefault();
+      var p = e.features[0].properties;
+      new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(popup([
+        'Detected ' + awst(p.acquired_at),
+        'Sensor: ' + p.sensor,
+        'Confidence: ' + p.confidence,
+        'FRP: ' + p.frp
+      ])).addTo(map);
+    });
+    map.on('click', 'exposure-fill', function (e) {
+      if (e.defaultPrevented || !e.features || !e.features.length) return;
+      var p = e.features[0].properties;
+      new maplibregl.Popup().setLngLat(e.lngLat).setDOMContent(popup([
+        'Postal Area ' + p.poa_code_2021,
+        'Buildings exposed: ' + p.buildings_exposed,
+        'Hotspots: ' + p.hotspots,
+        'ABS dwellings exposed: ' + p.abs_dwellings_exposed,
+        'OSM buildings per dwelling: ' +
+          (p.osm_buildings_per_dwelling === null || p.osm_buildings_per_dwelling === undefined ||
+           p.osm_buildings_per_dwelling === 'null' ? 'n/a' : p.osm_buildings_per_dwelling)
+      ])).addTo(map);
+    });
+    ['exposure-fill', 'hotspots-circle'].forEach(function (id) {
+      map.on('mouseenter', id, function () { map.getCanvas().style.cursor = 'pointer'; });
+      map.on('mouseleave', id, function () { map.getCanvas().style.cursor = ''; });
+    });
+  });
+})();
+</script>
+</body>
+</html>
