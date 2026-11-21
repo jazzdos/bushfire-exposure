@@ -6,10 +6,21 @@
 -- (building, hotspot) pairs. hotspots is the number of distinct passing
 -- hotspots within r of at least one building counted in that row.
 --
+-- ABS check: abs_dwellings_exposed is the sum over mesh blocks of dwellings
+-- times the share of the mesh block's area inside the union of the passing
+-- hotspots' buffers at radius r, in EPSG:9473. It assumes dwellings are spread
+-- evenly within a mesh block. The union keeps overlapping buffers from counting
+-- a block twice. A mesh block with a NULL geometry contributes nothing.
+-- ST_Buffer approximates each circle with a polygon, so shares are close to,
+-- not exactly, the ideal circle. osm_buildings_per_dwelling is
+-- buildings_exposed / abs_dwellings_exposed, NULL when the denominator is 0.
+--
 -- The result has one row per (poa_code_2021, radius_m) with at least one
--- exposed building. A NULL poa_code_2021 means the building has no Postal
--- Area: its mb_code_2021 is NULL or missing from ref.mesh_block. The caller
--- counts those rows as unassigned in meta.run.counts and never writes them.
+-- exposed building or some exposed dwellings. hotspots is 0 for a dwelling-only
+-- row, which has buildings_exposed 0. A NULL poa_code_2021 means the building
+-- has no Postal Area: its mb_code_2021 is NULL or missing from ref.mesh_block.
+-- The caller counts those rows as unassigned in meta.run.counts and never
+-- writes them.
 --
 -- Parameters (psycopg named placeholders):
 --   utc_date                  the UTC date
@@ -71,11 +82,54 @@ hit AS (
     CROSS JOIN radius r
     JOIN version_building vb ON ST_DWithin(vb.geom, p.geom, r.radius_m)
     GROUP BY r.radius_m, vb.poa_code_2021
+),
+buffer_union AS (
+    SELECT r.radius_m,
+           ST_UnaryUnion(ST_Collect(ST_Buffer(p.geom, r.radius_m))) AS geom
+    FROM passing p
+    CROSS JOIN radius r
+    GROUP BY r.radius_m
+),
+abs_exposed AS (
+    SELECT s.radius_m, s.poa_code_2021, s.abs_dwellings_exposed
+    FROM (
+        SELECT u.radius_m, m.poa_code_2021,
+               sum(
+                   m.dwellings * CASE
+                       WHEN ST_Covers(u.geom, m.geom) THEN 1.0
+                       ELSE ST_Area(ST_Intersection(m.geom, u.geom))
+                            / ST_Area(m.geom)
+                   END
+                   ORDER BY m.mb_code_2021
+               )::double precision AS abs_dwellings_exposed
+        FROM buffer_union u
+        JOIN ref.mesh_block m
+            ON m.geom IS NOT NULL AND ST_Intersects(m.geom, u.geom)
+        WHERE m.dwellings > 0 AND ST_Area(m.geom) > 0
+        GROUP BY u.radius_m, m.poa_code_2021
+    ) s
+    WHERE s.abs_dwellings_exposed > 0
+),
+counted AS (
+    SELECT e.poa_code_2021, e.radius_m, e.buildings_exposed,
+           COALESCE(h.hotspots, 0) AS hotspots
+    FROM exposed e
+    LEFT JOIN hit h
+        ON h.radius_m = e.radius_m
+       AND h.poa_code_2021 IS NOT DISTINCT FROM e.poa_code_2021
 )
-SELECT e.poa_code_2021, e.radius_m, e.buildings_exposed::integer AS buildings_exposed,
-       COALESCE(h.hotspots, 0)::integer AS hotspots
-FROM exposed e
-LEFT JOIN hit h
-    ON h.radius_m = e.radius_m
-   AND h.poa_code_2021 IS NOT DISTINCT FROM e.poa_code_2021
-ORDER BY e.poa_code_2021 NULLS FIRST, e.radius_m
+SELECT COALESCE(c.poa_code_2021, a.poa_code_2021) AS poa_code_2021,
+       COALESCE(c.radius_m, a.radius_m) AS radius_m,
+       COALESCE(c.buildings_exposed, 0)::integer AS buildings_exposed,
+       COALESCE(c.hotspots, 0)::integer AS hotspots,
+       COALESCE(a.abs_dwellings_exposed, 0)::double precision
+           AS abs_dwellings_exposed,
+       CASE WHEN a.abs_dwellings_exposed > 0
+            THEN COALESCE(c.buildings_exposed, 0)::double precision
+                 / a.abs_dwellings_exposed
+       END AS osm_buildings_per_dwelling
+FROM counted c
+FULL OUTER JOIN abs_exposed a
+    ON a.radius_m = c.radius_m
+   AND a.poa_code_2021 IS NOT DISTINCT FROM c.poa_code_2021
+ORDER BY 1 NULLS FIRST, 2

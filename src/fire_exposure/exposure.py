@@ -10,7 +10,12 @@ Radii and filter profiles come from profiles.toml, read by `load_config`.
    profiles and versions are untouched.
 3. Exposed buildings with no Postal Area are counted per radius in
    meta.run.counts under `unassigned_buildings_exposed`, not in the mart.
-4. Rows carry no timestamps, so a rerun on the same inputs is byte-identical.
+4. A row exists for a Postal Area with exposed buildings or exposed dwellings.
+   abs_dwellings_exposed weights each mesh block's dwellings by the share of
+   its area inside the union of the day's hotspot buffers, assuming dwellings
+   are spread evenly within a mesh block. osm_buildings_per_dwelling is
+   buildings_exposed over that figure, NULL when it is 0.
+5. Rows carry no timestamps, so a rerun on the same inputs is byte-identical.
 """
 
 import logging
@@ -246,21 +251,21 @@ def compute_exposure(
             "building_version_id) VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
             key,
         )
-        assigned = [
-            (poa, radius, n, h) for poa, radius, n, h in rows if poa is not None
-        ]
+        assigned = [row for row in rows if row[0] is not None]
         with conn.cursor() as cur:
             cur.executemany(
                 "INSERT INTO mart.exposure_daily (utc_date, poa_code_2021, "
                 "radius_m, building_version_id, filter_profile, "
-                "buildings_exposed, hotspots) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                "buildings_exposed, hotspots, abs_dwellings_exposed, "
+                "osm_buildings_per_dwelling) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 [
-                    (utc_date, poa, radius, version, profile, n, h)
-                    for poa, radius, n, h in assigned
+                    (utc_date, poa, radius, version, profile, n, h, dw, ratio)
+                    for poa, radius, n, h, dw, ratio in assigned
                 ],
             )
         unassigned = {str(r): 0 for r in cfg.radii_m}
-        for poa, radius, n, _ in rows:
+        for poa, radius, n, *_ in rows:
             if poa is None:
                 unassigned[str(radius)] = n
         runlog.merge_counts(
