@@ -9,7 +9,8 @@ depends_on: [st-c3de, st-5337]
 touches: [src/fire_exposure/exposure.py, src/fire_exposure/profiles.toml, src/fire_exposure/sql/transforms/**, src/fire_exposure/sql/migrations/16*, src/fire_exposure/cli/exposure.py, tests/test_exposure.py, tests/test_exposure_oracle.py, pyproject.toml, uv.lock, docs/walkthroughs/16-exposure.md]
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-21
+parked_complexity: hard
 ---
 ## Description
 
@@ -40,3 +41,5 @@ updated: 2026-11-20
 ## Implementation Notes
 
 ## Questions
+
+- 2026-11-21T05:16:41.410Z: Story st-8d7b (S16) needs `meta.run`, and that table does not exist yet. The description says unassigned buildings are "counted per radius in `meta.run.counts.unassigned_buildings_exposed`", and acceptance criterion 2 asserts "the run's `counts.unassigned_buildings_exposed` for r is 1". In the st-8d7b worktree, no migration creates `meta.run`: the migrations present are 0001, 0801, 1001, 1301, 1401, 1501 and 3801. There is also no `src/fire_exposure/runlog.py`. Both are delivered by S11 (st-f743, "Add fetch and load CLI commands with run records"; touches `sql/migrations/11*` and `runlog.py`). S11 is still `todo` and is not in st-8d7b's `depends_on: [st-c3de, st-5337]`. S11 is ready now, since st-c36a, st-7f84 and st-c3de are all done. Which option should S16 follow? (a) Add st-f743 to st-8d7b's depends_on and park S16 until S11 merges. Then `exposure.py` takes a `run_id` and merges `{"unassigned_buildings_exposed": {"1000": n, "5000": n, "10000": n}}` into that run's `meta.run.counts` through S11's runlog API, inside the mart transaction, and the `exposure` CLI starts and finishes a `manual` run. This also closes the same gap in S18 (st-c9f1), which needs `run_id` for `mart.exposure_history` but reaches S11 only through S17 and S16. (b) Keep S16 independent of S11. `exposure.py` returns the per-radius unassigned counts in its result object and the CLI prints them, and criterion 2 is reworded to assert the returned `counts["unassigned_buildings_exposed"][r] == 1`. Writing the counts into `meta.run.counts` then moves to S11 or S21 (st-b2da), and that story's text needs a line added. (c) S16 creates a minimal `meta.run` in its own 1601 migration. This is not recommended because it takes over S11's migration and runlog scope and collides with S11's planned columns. Everything else in the story checks out against the code. `core.hotspot` has `confidence`, `confidence_pct`, `instrument` and a nullable `type`. `date_lock_key()` is in `load/hotspots.py`. `ref.building` is list-partitioned by version_id, with nullable `mb_code_2021`. `ref.mesh_block.poa_code_2021` exists. The accu-tracker STRtree code is at `offsets.py` lines 700-702 (a535a7d). The planner can write the full plan as soon as one option is chosen.
