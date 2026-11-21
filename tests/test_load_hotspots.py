@@ -1,0 +1,549 @@
+"""Tests for the one-slice-per-transaction FIRMS hotspot loader."""
+
+import dataclasses
+import hashlib
+import logging
+import threading
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg.pq import TransactionStatus
+
+from fire_exposure.db import connect, migrate
+from fire_exposure.load import hotspots
+from fire_exposure.load.hotspots import (
+    DATE_LOCK_NAMESPACE,
+    DuplicateHotspotError,
+    EmptySliceError,
+    SliceDateError,
+    SliceDowngradeError,
+    SliceMeta,
+    date_lock_key,
+    replace_slice,
+    validate_slice,
+)
+from fire_exposure.sources.firms_parse import Hotspot, hotspot_id
+
+DAY = date(2026, 1, 15)
+SENSOR = "VIIRS_SNPP"
+INT4_MIN = -(2**31)
+INT4_MAX = 2**31 - 1
+
+
+def make_row(
+    i: int,
+    *,
+    day: date = DAY,
+    hour: int = 5,
+    minute: int = 30,
+    frp: float = 10.0,
+    type_: int | None = None,
+    version: str = "2.0NRT",
+    instrument: str = "VIIRS",
+    satellite: str = "N",
+    confidence_raw: str = "n",
+    confidence_pct: float = 50.0,
+    tz: timezone = UTC,
+) -> Hotspot:
+    at = datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC).astimezone(tz)
+    lon = 116.0 + i / 100
+    lat = -31.9
+    return Hotspot(
+        lon=lon,
+        lat=lat,
+        acquired_at=at,
+        instrument=instrument,
+        satellite=satellite,
+        confidence_pct=confidence_pct,
+        confidence_raw=confidence_raw,
+        frp=frp,
+        scan=0.39,
+        track=0.36,
+        daynight="D",
+        version=version,
+        type=type_,
+        hotspot_id=hotspot_id(
+            lon=lon,
+            lat=lat,
+            acquired_at=at,
+            instrument=instrument,
+            satellite=satellite,
+        ),
+    )
+
+
+def _digest(tag: str) -> str:
+    return hashlib.sha256(tag.encode()).hexdigest()
+
+
+def nrt_meta(tag: str, sensor: str = SENSOR) -> SliceMeta:
+    return SliceMeta(
+        product="NRT",
+        source=f"{sensor}_NRT",
+        version="2.0NRT",
+        sha256=_digest(tag),
+        run_id=f"run-{tag}",
+    )
+
+
+def sp_meta(tag: str, sensor: str = SENSOR) -> SliceMeta:
+    return SliceMeta(
+        product="SP",
+        source=f"{sensor}_SP",
+        version="2",
+        sha256=_digest(tag),
+        run_id=f"run-{tag}",
+    )
+
+
+def checksum(conn: psycopg.Connection[Any]) -> Any:
+    row = conn.execute(
+        "SELECT md5(string_agg(h::text, '|' ORDER BY hotspot_id)) FROM core.hotspot h"
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def slice_rows(conn: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        "SELECT sensor, utc_date, product, source, version, sha256, row_count, "
+        "run_id, loaded_at FROM core.hotspot_slice ORDER BY sensor, utc_date"
+    ).fetchall()
+
+
+def state(conn: psycopg.Connection[Any]) -> tuple[Any, list[tuple[Any, ...]]]:
+    return checksum(conn), slice_rows(conn)
+
+
+def ids(conn: psycopg.Connection[Any]) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT hotspot_id FROM core.hotspot")}
+
+
+def count(conn: psycopg.Connection[Any]) -> int:
+    row = conn.execute("SELECT count(*) FROM core.hotspot").fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+@pytest.fixture
+def conn(db_dsn: str) -> Iterator[psycopg.Connection[Any]]:
+    c = connect(db_dsn)
+    try:
+        migrate(c)
+        yield c
+    finally:
+        c.close()
+
+
+# ---- pure validation ----
+
+
+@pytest.mark.parametrize(
+    ("sensor", "meta"),
+    [
+        (SENSOR, dataclasses.replace(nrt_meta("a"), product="XX")),  # type: ignore[arg-type]
+        (SENSOR, dataclasses.replace(nrt_meta("a"), sha256=_digest("a").upper())),
+        (SENSOR, dataclasses.replace(nrt_meta("a"), sha256=_digest("a")[:63])),
+        (SENSOR, dataclasses.replace(nrt_meta("a"), source="VIIRS_SNPP_SP")),
+        (
+            "GOES",
+            SliceMeta("NRT", "GOES_NRT", "2.0NRT", _digest("a"), None),
+        ),
+        (SENSOR, dataclasses.replace(nrt_meta("a"), version="")),
+    ],
+    ids=["product", "upper-sha", "short-sha", "source", "sensor", "version"],
+)
+def test_validate_slice_rejects_bad_meta(sensor: str, meta: SliceMeta) -> None:
+    with pytest.raises(ValueError):
+        validate_slice(sensor, DAY, meta, [make_row(1)])
+
+
+def test_validate_slice_rejects_datetime_as_date() -> None:
+    with pytest.raises(TypeError):
+        validate_slice(SENSOR, datetime(2026, 1, 15, tzinfo=UTC), nrt_meta("a"), [])  # type: ignore[arg-type]
+
+
+def test_validate_slice_rejects_naive_timestamp() -> None:
+    row = dataclasses.replace(make_row(1), acquired_at=datetime(2026, 1, 15, 5, 30))
+    with pytest.raises(SliceDateError):
+        validate_slice(SENSOR, DAY, nrt_meta("a"), [row])
+
+
+def test_validate_slice_uses_the_utc_date() -> None:
+    plus8 = timezone(timedelta(hours=8))
+    row = make_row(1, hour=23, tz=plus8)
+    assert row.acquired_at.date() == DAY + timedelta(days=1)
+    unique, collapsed = validate_slice(SENSOR, DAY, nrt_meta("a"), [row])
+    assert unique == (row,)
+    assert collapsed == 0
+
+
+def test_validate_slice_rejects_other_utc_date() -> None:
+    row = make_row(2, day=DAY + timedelta(days=1), hour=0, minute=10)
+    with pytest.raises(SliceDateError) as info:
+        validate_slice(SENSOR, DAY, nrt_meta("a"), [row])
+    assert row.hotspot_id in str(info.value)
+
+
+def test_validate_slice_collapses_equal_duplicates() -> None:
+    row = make_row(1)
+    assert validate_slice(SENSOR, DAY, nrt_meta("a"), [row, row]) == ((row,), 1)
+
+
+def test_validate_slice_rejects_conflicting_duplicates() -> None:
+    first, second = make_row(1, frp=10.0), make_row(1, frp=11.0)
+    with pytest.raises(DuplicateHotspotError) as info:
+        validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
+    assert first.hotspot_id in str(info.value)
+    assert "frp" in str(info.value)
+
+
+def test_date_lock_key() -> None:
+    key = date_lock_key(DAY)
+    assert key == (DATE_LOCK_NAMESPACE, DAY.toordinal())
+    assert all(INT4_MIN <= part <= INT4_MAX for part in key)
+
+
+# ---- database ----
+
+
+@pytest.mark.db
+def test_schema_has_srid_and_indexes(conn: psycopg.Connection[Any]) -> None:
+    row = conn.execute("SELECT Find_SRID('core', 'hotspot', 'geom')").fetchone()
+    assert row == (9473,)
+    defs = [
+        r[0]
+        for r in conn.execute(
+            "SELECT indexdef FROM pg_indexes "
+            "WHERE schemaname = 'core' AND tablename = 'hotspot'"
+        )
+    ]
+    assert any("USING gist (geom)" in d for d in defs)
+    assert any("USING btree (sensor, utc_date)" in d for d in defs)
+
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(1)])
+    ok = conn.execute(
+        "SELECT ST_SRID(geom) = 9473 AND ST_Equals(geom, ST_Transform("
+        "ST_SetSRID(ST_MakePoint(longitude, latitude), 4326), 9473)) "
+        "FROM core.hotspot"
+    ).fetchone()
+    assert ok == (True,)
+
+
+@pytest.mark.db
+def test_same_body_twice_is_unchanged(conn: psycopg.Connection[Any]) -> None:
+    rows = [make_row(i) for i in (1, 2, 3)]
+    first = replace_slice(conn, SENSOR, DAY, nrt_meta("a"), rows)
+    assert (first.action, first.row_count) == ("created", 3)
+    before = state(conn)
+    again = replace_slice(
+        conn,
+        SENSOR,
+        DAY,
+        dataclasses.replace(nrt_meta("a"), run_id="run-other"),
+        rows,
+    )
+    assert again.action == "unchanged"
+    assert again.row_count == 3
+    after = state(conn)
+    assert after == before
+    assert len(after[1]) == 1
+    assert after[1][0][7] == "run-a"
+
+
+@pytest.mark.db
+def test_same_rows_new_sha_replaces_identically(
+    conn: psycopg.Connection[Any],
+) -> None:
+    rows = [make_row(i) for i in (1, 2, 3)]
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), rows)
+    before = checksum(conn)
+    result = replace_slice(conn, SENSOR, DAY, nrt_meta("b"), rows)
+    assert result.action == "replaced"
+    assert checksum(conn) == before
+    assert slice_rows(conn)[0][5] == _digest("b")
+
+
+@pytest.mark.db
+def test_sp_replaces_nrt(conn: psycopg.Connection[Any]) -> None:
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(i) for i in (1, 2, 3)])
+    sp_rows = [
+        make_row(3, type_=0, version="2", frp=42.0),
+        make_row(4, type_=0, version="2"),
+    ]
+    result = replace_slice(conn, SENSOR, DAY, sp_meta("sp"), sp_rows)
+    assert result.action == "replaced"
+    assert ids(conn) == {r.hotspot_id for r in sp_rows}
+    rows = conn.execute("SELECT type, version, frp FROM core.hotspot").fetchall()
+    assert all(r[0] == 0 and r[1] == "2" for r in rows)
+    assert 42.0 in {r[2] for r in rows}
+    sl = slice_rows(conn)
+    assert len(sl) == 1
+    assert sl[0][2:5] == ("SP", "VIIRS_SNPP_SP", "2")
+    assert sl[0][6] == 2
+
+
+@pytest.mark.db
+def test_nrt_never_overwrites_sp(conn: psycopg.Connection[Any]) -> None:
+    replace_slice(
+        conn,
+        SENSOR,
+        DAY,
+        sp_meta("sp"),
+        [make_row(i, type_=0, version="2") for i in (1, 2)],
+    )
+    before = state(conn)
+    with pytest.raises(SliceDowngradeError):
+        replace_slice(conn, SENSOR, DAY, nrt_meta("n"), [make_row(5)])
+    assert state(conn) == before
+
+
+@pytest.mark.db
+def test_empty_nrt_over_non_empty_needs_allow_empty(
+    conn: psycopg.Connection[Any],
+) -> None:
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(1), make_row(2)])
+    before = state(conn)
+    with pytest.raises(EmptySliceError):
+        replace_slice(conn, SENSOR, DAY, nrt_meta("empty"), [])
+    assert state(conn) == before
+    result = replace_slice(conn, SENSOR, DAY, nrt_meta("empty"), [], allow_empty=True)
+    assert result.action == "replaced"
+    assert count(conn) == 0
+    sl = slice_rows(conn)
+    assert sl[0][6] == 0
+    assert sl[0][2] == "NRT"
+
+
+@pytest.mark.db
+def test_empty_sp_over_nrt_is_authoritative(conn: psycopg.Connection[Any]) -> None:
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(1), make_row(2)])
+    result = replace_slice(conn, SENSOR, DAY, sp_meta("sp"), [])
+    assert result.action == "replaced"
+    assert result.row_count == 0
+    assert count(conn) == 0
+    sl = slice_rows(conn)
+    assert sl[0][2] == "SP"
+    assert sl[0][6] == 0
+
+
+@pytest.mark.db
+def test_empty_first_body_creates_empty_slice(conn: psycopg.Connection[Any]) -> None:
+    result = replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [])
+    assert (result.action, result.row_count) == ("created", 0)
+    assert slice_rows(conn)[0][6] == 0
+
+
+@pytest.mark.db
+def test_next_day_row_refuses_the_body(conn: psycopg.Connection[Any]) -> None:
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(1), make_row(2)])
+    before = state(conn)
+    bad = [make_row(3), make_row(4, day=DAY + timedelta(days=1))]
+    with pytest.raises(SliceDateError):
+        replace_slice(conn, SENSOR, DAY, nrt_meta("b"), bad)
+    assert state(conn) == before
+
+
+@pytest.mark.db
+def test_duplicates(
+    conn: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="fire_exposure.load.hotspots")
+    result = replace_slice(
+        conn, SENSOR, DAY, nrt_meta("a"), [make_row(1), make_row(1), make_row(2)]
+    )
+    assert result.duplicates_collapsed == 1
+    assert result.row_count == 2
+    assert count(conn) == 2
+    messages = [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("collapsed")
+    ]
+    assert messages == [
+        "collapsed 1 identical duplicate rows for VIIRS_SNPP 2026-01-15"
+    ]
+
+    d = DAY + timedelta(days=1)
+    clash = [make_row(5, day=d), make_row(5, day=d, frp=99.0)]
+    with pytest.raises(DuplicateHotspotError) as info:
+        replace_slice(conn, SENSOR, d, nrt_meta("b"), clash)
+    assert "frp" in str(info.value)
+    assert clash[0].hotspot_id in str(info.value)
+    assert [r for r in slice_rows(conn) if r[1] == d] == []
+
+
+@pytest.mark.db
+def test_failure_during_copy_keeps_previous_rows(
+    conn: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(i) for i in (1, 2, 3)])
+    before = state(conn)
+    real = hotspots.copy_rows
+    seen: list[int] = []
+
+    class InjectedCopyError(Exception):
+        pass
+
+    def fake(
+        c: psycopg.Connection[Any],
+        sensor: str,
+        utc_date: date,
+        rows: Any,
+    ) -> int:
+        row = c.execute(
+            "SELECT count(*) FROM core.hotspot WHERE sensor = %s AND utc_date = %s",
+            (sensor, utc_date),
+        ).fetchone()
+        assert row is not None
+        seen.append(row[0])
+        real(c, sensor, utc_date, rows[:1])
+        raise InjectedCopyError
+
+    monkeypatch.setattr(hotspots, "copy_rows", fake)
+    with pytest.raises(InjectedCopyError):
+        replace_slice(
+            conn,
+            SENSOR,
+            DAY,
+            sp_meta("sp"),
+            [make_row(4, type_=0, version="2"), make_row(5, type_=0, version="2")],
+        )
+    assert seen == [0]
+    assert state(conn) == before
+    assert conn.info.transaction_status == TransactionStatus.IDLE
+
+
+@pytest.mark.db
+def test_sensors_are_independent(conn: psycopg.Connection[Any]) -> None:
+    modis_rows = [
+        make_row(
+            i,
+            instrument="MODIS",
+            satellite="T",
+            confidence_raw="80",
+            confidence_pct=80.0,
+            version="6.1NRT",
+        )
+        for i in (10, 11)
+    ]
+    replace_slice(conn, SENSOR, DAY, nrt_meta("v"), [make_row(1), make_row(2)])
+    replace_slice(conn, "MODIS", DAY, nrt_meta("m", "MODIS"), modis_rows)
+    modis_before = (
+        conn.execute(
+            "SELECT h::text FROM core.hotspot h WHERE sensor = 'MODIS' "
+            "ORDER BY hotspot_id"
+        ).fetchall(),
+        [r for r in slice_rows(conn) if r[0] == "MODIS"],
+    )
+    replace_slice(conn, SENSOR, DAY, sp_meta("sp"), [make_row(3, type_=0, version="2")])
+    modis_after = (
+        conn.execute(
+            "SELECT h::text FROM core.hotspot h WHERE sensor = 'MODIS' "
+            "ORDER BY hotspot_id"
+        ).fetchall(),
+        [r for r in slice_rows(conn) if r[0] == "MODIS"],
+    )
+    assert modis_after == modis_before
+    assert len(modis_after[0]) == 2
+
+
+@pytest.mark.db
+def test_connection_checks(conn: psycopg.Connection[Any], db_dsn: str) -> None:
+    plain = psycopg.connect(db_dsn)
+    try:
+        with pytest.raises(RuntimeError, match="autocommit"):
+            replace_slice(plain, SENSOR, DAY, nrt_meta("a"), [make_row(1)])
+    finally:
+        plain.close()
+    with conn.transaction(), pytest.raises(RuntimeError):
+        replace_slice(conn, SENSOR, DAY, nrt_meta("a"), [make_row(1)])
+    assert slice_rows(conn) == []
+
+
+def _run_in_thread(
+    target_conn: psycopg.Connection[Any],
+    sensor: str,
+    utc_date: date,
+    row: Hotspot,
+    results: list[Any],
+    errors: list[BaseException],
+) -> threading.Thread:
+    def work() -> None:
+        try:
+            results.append(
+                replace_slice(
+                    target_conn, sensor, utc_date, nrt_meta("lock", sensor), [row]
+                )
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    return t
+
+
+@pytest.mark.db
+def test_date_lock_blocks_other_loader(
+    conn: psycopg.Connection[Any], db_dsn: str
+) -> None:
+    a = psycopg.connect(db_dsn)
+    b = connect(db_dsn)
+    results: list[Any] = []
+    errors: list[BaseException] = []
+    t: threading.Thread | None = None
+    try:
+        a.execute("SELECT pg_advisory_xact_lock(%s, %s)", date_lock_key(DAY))
+        t = _run_in_thread(
+            b,
+            "VIIRS_NOAA20",
+            DAY,
+            make_row(7, satellite="N20"),
+            results,
+            errors,
+        )
+        t.join(1.0)
+        assert t.is_alive()
+        a.commit()
+        t.join(10.0)
+        assert not t.is_alive()
+        assert errors == []
+        assert results[0].action == "created"
+    finally:
+        a.close()
+        if t is not None:
+            t.join(10.0)
+        b.close()
+
+
+@pytest.mark.db
+def test_date_lock_does_not_block_other_date(
+    conn: psycopg.Connection[Any], db_dsn: str
+) -> None:
+    a = psycopg.connect(db_dsn)
+    b = connect(db_dsn)
+    results: list[Any] = []
+    errors: list[BaseException] = []
+    t: threading.Thread | None = None
+    other = DAY + timedelta(days=1)
+    try:
+        a.execute("SELECT pg_advisory_xact_lock(%s, %s)", date_lock_key(DAY))
+        t = _run_in_thread(
+            b,
+            "VIIRS_NOAA20",
+            other,
+            make_row(7, day=other, satellite="N20"),
+            results,
+            errors,
+        )
+        t.join(10.0)
+        assert not t.is_alive()
+        assert errors == []
+        assert results[0].action == "created"
+    finally:
+        a.close()
+        if t is not None:
+            t.join(10.0)
+        b.close()
