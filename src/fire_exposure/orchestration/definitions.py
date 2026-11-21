@@ -1,6 +1,9 @@
-"""Dagster definitions: five assets, two jobs and two schedules.
+"""Dagster definitions: five assets, seven asset checks, two jobs, two schedules
+and two sensors.
 
-The schedules ship stopped; a later story turns them on.
+The asset checks sit on `hotspots` and `exposure_daily`; the daily job selects
+them with its assets. The schedules and sensors ship stopped; a later story
+turns them on.
 """
 
 from collections.abc import Iterator
@@ -10,15 +13,15 @@ from typing import Any
 import dagster as dg
 
 from fire_exposure import budget
-from fire_exposure.orchestration import steps
+from fire_exposure.orchestration import alerts, steps
+from fire_exposure.orchestration.asset_checks import ALL_CHECKS, DAILY
 from fire_exposure.orchestration.resources import (
+    Alerts,
     Database,
     DataPaths,
     FirmsKey,
     Opener,
 )
-
-DAILY = dg.DailyPartitionsDefinition(start_date="2020-07-01", timezone="UTC")
 
 
 class DownloadConfig(dg.Config):
@@ -230,6 +233,10 @@ osm_monthly = dg.ScheduleDefinition(
 RESOURCES: dict[str, Any] = {
     "database": Database(dsn=dg.EnvVar("FIRE_EXPOSURE_DSN")),
     "firms_key": FirmsKey(map_key=dg.EnvVar("FIRMS_MAP_KEY")),
+    "alerts": Alerts(
+        webhook_url=dg.EnvVar("DISCORD_WEBHOOK_URL"),
+        kuma_push_url=dg.EnvVar("KUMA_PUSH_URL"),
+    ),
     "paths": DataPaths(),
     "opener": dg.ResourceDefinition.none_resource(
         description="None selects the real urllib opener, as the CLI does."
@@ -238,7 +245,9 @@ RESOURCES: dict[str, Any] = {
 
 defs = dg.Definitions(
     assets=ALL_ASSETS,
+    asset_checks=ALL_CHECKS,
     jobs=[daily_job, osm_job],
     schedules=[daily_refresh, osm_monthly],
+    sensors=[alerts.run_failure_alert, alerts.kuma_heartbeat],
     resources=RESOURCES,
 )
