@@ -1,0 +1,33 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "hotspots.1",
+      "geometry": {"type": "Point", "coordinates": [116.4, -34.2]},
+      "properties": {
+        "id": 1,
+        "datetime": "2026-11-16T05:10:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.2",
+      "geometry": {"type": "Point", "coordinates": [116.41, -34.21]},
+      "properties": {
+        "id": 2,
+        "datetime": "2026-11-16T05:10:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 60,
+        "power": 1.7
+      }
+    }
+  ]
+}

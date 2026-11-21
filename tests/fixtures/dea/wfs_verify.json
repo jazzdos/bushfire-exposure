@@ -1,0 +1,185 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "hotspots.1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.0,
+          -32.0
+        ]
+      },
+      "properties": {
+        "id": 1,
+        "datetime": "2026-11-10T05:00:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.1,
+          -32.1
+        ]
+      },
+      "properties": {
+        "id": 2,
+        "datetime": "2026-11-10T06:00:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.2,
+          -32.2
+        ]
+      },
+      "properties": {
+        "id": 3,
+        "datetime": "2026-11-10T07:00:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.3,
+          -32.3
+        ]
+      },
+      "properties": {
+        "id": 4,
+        "datetime": "2026-11-11T05:00:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.4,
+          -32.4
+        ]
+      },
+      "properties": {
+        "id": 5,
+        "datetime": "2026-11-11T08:00:00Z",
+        "satellite": "NOAA 20",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.5,
+          -32.5
+        ]
+      },
+      "properties": {
+        "id": 6,
+        "datetime": "2026-11-12T05:00:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.6,
+          -32.6
+        ]
+      },
+      "properties": {
+        "id": 7,
+        "datetime": "2026-11-12T06:00:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.7,
+          -32.7
+        ]
+      },
+      "properties": {
+        "id": 8,
+        "datetime": "2026-11-08T23:50:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "hotspots.9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          116.8,
+          -32.8
+        ]
+      },
+      "properties": {
+        "id": 9,
+        "datetime": "2026-11-16T00:10:00Z",
+        "satellite": "NOAA 21",
+        "product": "AFIMG",
+        "sensor": "VIIRS",
+        "confidence": 80,
+        "power": 4.2
+      }
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import dagster as dg
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from fire_exposure import budget, catchup, db, landing, runlog
+from fire_exposure import budget, catchup, db, landing, runlog, verify
 from fire_exposure.cli import hotspots as cli_hotspots
 from fire_exposure.config import Paths
 from fire_exposure.exposure import DEFAULT_PROFILE, ExposureResult, compute_exposure
@@ -253,3 +253,11 @@ def refresh_osm(
         )
     result = load_buildings(dsn, pbf=landed.path)
     return report, extract.name, result
+
+
+def verify_dea(
+    dsn: str, run_date: date, *, paths: Paths, opener: Callable[..., Any] | None
+) -> verify.VerifyResult:
+    """Verify FIRMS against DEA for the window ending on or before `run_date`."""
+    with contextlib.closing(db.connect(dsn)) as conn:
+        return verify.run_verify(conn, run_date, paths=paths, opener=opener)
