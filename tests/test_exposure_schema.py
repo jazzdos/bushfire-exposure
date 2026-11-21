@@ -1,4 +1,4 @@
-"""Tests for the exposure mart schema (migration 1601)."""
+"""Tests for the exposure mart schema (migrations 1601 and 1701)."""
 
 from collections.abc import Iterator
 from datetime import date
@@ -62,12 +62,16 @@ def add_daily(
     version: int,
     buildings: int,
     hotspots: int,
+    dwellings: float | None = 0.0,
+    ratio: float | None = None,
 ) -> None:
     conn.execute(
         "INSERT INTO mart.exposure_daily "
         "(utc_date, poa_code_2021, radius_m, building_version_id, filter_profile, "
-        "buildings_exposed, hotspots) VALUES (%s, %s, 1000, %s, %s, %s, %s)",
-        (day, POA, version, profile, buildings, hotspots),
+        "buildings_exposed, hotspots, abs_dwellings_exposed, "
+        "osm_buildings_per_dwelling) "
+        "VALUES (%s, %s, 1000, %s, %s, %s, %s, %s, %s)",
+        (day, POA, version, profile, buildings, hotspots, dwellings, ratio),
     )
 
 
@@ -104,6 +108,8 @@ def test_exposure_daily_columns_and_key(conn: psycopg.Connection[Any]) -> None:
         *KEY_COLUMNS,
         "buildings_exposed",
         "hotspots",
+        "abs_dwellings_exposed",
+        "osm_buildings_per_dwelling",
     ]
     key = conn.execute(
         "SELECT a.attname FROM pg_index i "
@@ -159,7 +165,42 @@ def test_exposure_current_picks_newest_computed_version(
         "SELECT * FROM mart.exposure_current ORDER BY utc_date, poa_code_2021, radius_m"
     ).fetchall()
     assert rows == [
-        (DAY, POA, 1000, v2, "default", 7, 1),
-        (DAY2, POA, 1000, v1, "default", 3, 1),
-        (DAY4, POA, 1000, v1, "default", 6, 1),
+        (DAY, POA, 1000, v2, "default", 7, 1, 0.0, None),
+        (DAY2, POA, 1000, v1, "default", 3, 1, 0.0, None),
+        (DAY4, POA, 1000, v1, "default", 6, 1, 0.0, None),
+    ]
+
+
+@pytest.mark.db
+def test_dwelling_columns_constraints(conn: psycopg.Connection[Any]) -> None:
+    version = add_version(conn, date(2026, 11, 1), "a")
+    add_computed(conn, DAY, "default", version)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        add_daily(conn, DAY, "default", version, 1, 1, dwellings=-1.0)
+    with pytest.raises(psycopg.errors.NotNullViolation):
+        add_daily(conn, DAY, "default", version, 1, 1, dwellings=None)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        add_daily(conn, DAY, "default", version, 1, 1, ratio=-1.0)
+    add_daily(conn, DAY, "default", version, 1, 1, dwellings=2.5, ratio=None)
+    row = conn.execute(
+        "SELECT abs_dwellings_exposed, osm_buildings_per_dwelling "
+        "FROM mart.exposure_daily"
+    ).fetchone()
+    assert row == (2.5, None)
+
+
+@pytest.mark.db
+def test_exposure_current_ends_with_dwelling_columns(
+    conn: psycopg.Connection[Any],
+) -> None:
+    columns = conn.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = 'mart' AND table_name = 'exposure_current' "
+        "ORDER BY ordinal_position"
+    ).fetchall()
+    assert [c[0] for c in columns][-4:] == [
+        "buildings_exposed",
+        "hotspots",
+        "abs_dwellings_exposed",
+        "osm_buildings_per_dwelling",
     ]

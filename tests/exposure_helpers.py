@@ -43,12 +43,39 @@ def square(cx: float, cy: float, side: float) -> str:
     return f"POLYGON(({ring}))"
 
 
-def add_mesh_block(conn: psycopg.Connection[Any], mb_code: str, poa_code: str) -> None:
+def add_mesh_block(
+    conn: psycopg.Connection[Any],
+    mb_code: str,
+    poa_code: str,
+    *,
+    dwellings: int = 1,
+    geom: str | None = None,
+) -> None:
+    """Insert a mesh block; `geom` is optional WKT in EPSG:9473 (NULL by default)."""
     conn.execute(
         "INSERT INTO ref.mesh_block (mb_code_2021, mb_category, state_code, "
         "dwellings, persons, poa_code_2021, geom) "
-        "VALUES (%s, 'Residential', '5', 1, 1, %s, NULL)",
-        (mb_code, poa_code),
+        "VALUES (%s, 'Residential', '5', %s, 1, %s, "
+        "CASE WHEN %s::text IS NULL THEN NULL "
+        "ELSE ST_Multi(ST_GeomFromText(%s, 9473)) END)",
+        (mb_code, dwellings, poa_code, geom, geom),
+    )
+
+
+def add_mesh_block_sql(
+    conn: psycopg.Connection[Any],
+    mb_code: str,
+    poa_code: str,
+    dwellings: int,
+    geom_sql: str,
+    params: tuple[Any, ...] = (),
+) -> None:
+    """Insert a mesh block whose geometry is the SQL expression `geom_sql`."""
+    conn.execute(
+        "INSERT INTO ref.mesh_block (mb_code_2021, mb_category, state_code, "
+        "dwellings, persons, poa_code_2021, geom) "
+        f"VALUES (%s, 'Residential', '5', %s, 1, %s, {geom_sql})",
+        (mb_code, dwellings, poa_code, *params),
     )
 
 
@@ -215,6 +242,21 @@ def mart_rows(
         (day, profile, version_id, version_id),
     ).fetchall()
     return [(r[0], r[1], r[2], r[3]) for r in rows]
+
+
+def abs_rows(
+    conn: psycopg.Connection[Any],
+    day: date = DAY,
+    profile: str = "default",
+) -> list[tuple[str, int, int, int, float, float | None]]:
+    rows = conn.execute(
+        "SELECT poa_code_2021, radius_m, buildings_exposed, hotspots, "
+        "abs_dwellings_exposed, osm_buildings_per_dwelling "
+        "FROM mart.exposure_daily WHERE utc_date = %s AND filter_profile = %s "
+        "ORDER BY poa_code_2021, radius_m",
+        (day, profile),
+    ).fetchall()
+    return [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
 
 
 def current_rows(conn: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
