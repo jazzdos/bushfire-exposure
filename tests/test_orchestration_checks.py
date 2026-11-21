@@ -311,7 +311,7 @@ def test_unmapped_check_name_raises_clearly(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_definitions_resolve_with_the_checks_in_the_daily_job() -> None:
     graph = definitions.defs.resolve_asset_graph()
-    assert {k.name for k in graph.asset_check_keys} == SEVEN
+    assert {k.name for k in graph.asset_check_keys} == {*SEVEN, "nrt_overdue"}
     job = definitions.defs.resolve_job_def("daily_assets")
     assert {k.name for k in job.asset_layer.asset_graph.asset_check_keys} >= SEVEN
     assert definitions.daily_job.selection is not None
