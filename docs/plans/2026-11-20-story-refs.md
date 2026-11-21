@@ -17,6 +17,7 @@ The planning refs used in story text, mapped to the story ids filed on 2026-11-2
 | S09 | st-7f84 | Fetch FIRMS area CSV with NRT or SP routing |
 | S10 | st-c3de | Replace hotspot slices in one transaction |
 | S11 | st-f743 | Add fetch and load CLI commands with run records |
+| S38 | st-e4bd | Keep FIRMS brightness temperatures on hotspot rows |
 | E2 | st-e0b3 | Reference layers (M2) |
 | S12 | st-d487 | Fetch ABS 2021 boundary and count files with a size estimate |
 | S13a | st-c679 | Parse the ABS counts and allocation workbooks |

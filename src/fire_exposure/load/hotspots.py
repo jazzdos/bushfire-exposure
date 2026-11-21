@@ -160,14 +160,17 @@ def copy_rows(
         "hotspot_id text, longitude float8, latitude float8, "
         "acquired_at timestamptz, instrument text, satellite text, "
         "confidence text, confidence_pct float8, frp float8, scan float8, "
-        "track float8, daynight text, version text, type smallint"
+        "track float8, daynight text, version text, type smallint, "
+        "bright_ti4 float8, bright_ti5 float8, brightness float8, "
+        "bright_t31 float8"
         ") ON COMMIT DROP"
     )
     with conn.cursor() as cur:
         with cur.copy(
             "COPY hotspot_stage (hotspot_id, longitude, latitude, acquired_at, "
             "instrument, satellite, confidence, confidence_pct, frp, scan, track, "
-            "daynight, version, type) FROM STDIN"
+            "daynight, version, type, bright_ti4, bright_ti5, brightness, bright_t31) "
+            "FROM STDIN"
         ) as copy:
             for r in rows:
                 copy.write_row(
@@ -186,15 +189,20 @@ def copy_rows(
                         r.daynight,
                         r.version,
                         r.type,
+                        r.bright_ti4,
+                        r.bright_ti5,
+                        r.brightness,
+                        r.bright_t31,
                     )
                 )
         cur.execute(
             "INSERT INTO core.hotspot (hotspot_id, sensor, utc_date, longitude, "
             "latitude, acquired_at, instrument, satellite, confidence, "
-            "confidence_pct, frp, scan, track, daynight, version, type, geom) "
+            "confidence_pct, frp, scan, track, daynight, version, type, bright_ti4, "
+            "bright_ti5, brightness, bright_t31, geom) "
             "SELECT hotspot_id, %s, %s, longitude, latitude, acquired_at, "
             "instrument, satellite, confidence, confidence_pct, frp, scan, track, "
-            "daynight, version, type, "
+            "daynight, version, type, bright_ti4, bright_ti5, brightness, bright_t31, "
             "ST_Transform(ST_SetSRID(ST_MakePoint(longitude, latitude), 4326), 9473) "
             "FROM hotspot_stage ORDER BY hotspot_id",
             (sensor, utc_date),
