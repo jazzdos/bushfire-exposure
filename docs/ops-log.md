@@ -259,3 +259,76 @@ Story st-83f8 saw the exposure step for 2026-11-20 run 44 min before it was canc
 - **Fix.** `replace_slice` runs `ANALYZE core.hotspot` as its own autocommit statement after the slice transaction commits, outside the `compute_exposure` transaction. `ANALYZE` holds `ShareUpdateExclusiveLock` until commit and that lock conflicts with itself, so inside the exposure transaction it would serialize two concurrent runs. It also runs for unchanged and empty slices. A failed `ANALYZE` logs a warning and does not fail the load. The cost is small because `ANALYZE` samples a fixed number of rows.
 - **Test.** `tests/test_hotspot_analyze.py`.
 - **Deployment.** The fix takes effect when main is next shipped with `deploy/ship.sh`; it has not been shipped at the time of writing.
+- **Correction (st-38b3).** ANALYZE alone did not restore the indexed plan. See "2026-11-22 Exposure transform probes the building index" below.
+
+## 2026-11-22 Exposure transform probes the building index
+
+Story st-38b3 changed `exposure_daily.sql` so that each passing hotspot and radius probes the building partition GiST index. This entry corrects the st-5424 entry above.
+
+- **Symptom.** 2021-02-02 run alone: exposure step 229 s for 533 hotspots. The first 2020-07 dates of the st-a4a6 backfill (2 concurrent runs): 516 to 963 s each. NRT dates with 2000 to 4400 hotspots: 40 min or more per daily_refresh run. The 365-date backfill projected at 35 to 90 h, so its queued runs were cancelled after 13 dates.
+- **Correction to the st-5424 entry.** ANALYZE alone did not restore the indexed plan. Statistics were fresh: `core.hotspot` last_analyze 13:43:39Z, after the 2021-02-02 slice commit, with the date's index scan estimated at 533 rows. The planner still estimated the passing-hotspot filter at 1 row and chose a Nested Loop Semi Join over 388631 x 3 building and radius rows, with st_dwithin as an unindexed join filter. A plan-only EXPLAIN for 2026-11-19 (4063 hotspots) gave the same shape. The 1-row estimate comes from the instrument and confidence expressions in the filter, which have no statistics and get default selectivity, so it does not depend on statistics freshness. Missing `pg_stats` for a new date was not the whole cause.
+- **Fix.** The date's passing hotspots are a MATERIALIZED CTE (`passing_set`). `nearby` joins them with each radius to the buildings through the partition's GiST index. `exposed` counts each building once per radius by DISTINCT, and `hit` counts distinct hotspots from the same set. `passing`, `buffer_union` and the dwellings calculation are unchanged. The cost grows with the date's passing hotspots, not with the building table or the number of dates loaded.
+- **Test.** `tests/test_exposure_plan.py`: the plan with analyzed statistics and an underestimated filter (3 and 10 loaded dates), and the plan with and without ANALYZE after a load. Each case asserts a GiST index scan on the building partition, no Nested Loop with an st_dwithin join filter, and no seq scan of the partition. All 4 failed against the previous SQL and pass now. The existing exposure tests pass unchanged.
+- **Method.** A read-only script in `load-checks/st-38b3/` on luminosity ran the new SQL in the code container, with the parameters `compute_exposure` passes, inside one transaction that was rolled back, so nothing was written.
+  - Preconditions: no Dagster run active, no other active exposure statement, outside the daily_refresh window (checks at 16:36Z to 16:38Z), and for both dates the mart run finished after the latest slice load (2021-02-02: slice 13:43:39Z, run 13:47:48Z; 2026-11-17: slice 10:15:34Z, run 10:17:17Z).
+  - Comparison: EXCEPT ALL in both directions against `mart.exposure_current` for every Postal Area and radius, plus the history checksum against the latest `mart.exposure_history_version`.
+  - Timing: `EXPLAIN (ANALYZE, BUFFERS)`, 3 runs for 2021-02-02 and 1 for the NRT date. The NRT date is 2026-11-17, the densest loaded NRT date by passing hotspots.
+- **Results.**
+  - Passing hotspots per NRT date: 2026-11-17 4357, 2026-11-18 3648, 2026-11-19 3515, 2026-11-20 3589, 2026-11-21 2386. 2021-02-02: 518.
+  - 2021-02-02: 33 new rows and 33 mart rows, rows only in new 0 and only in mart 0, checksum equal.
+  - 2026-11-17: 114 new rows and 114 mart rows, rows only in new 0 and only in mart 0, checksum equal.
+  - 2021-02-02 Execution Time: 10.94 s, 10.55 s and 11.27 s, median 10.94 s. Against 229 s for the previous form, that is 21 times faster.
+  - 2026-11-17 Execution Time: 5.44 s for 4357 passing hotspots.
+- **Plans.** The old form for 2021-02-02 (plan-only, from the st-a4a6 check):
+
+```
+Nested Loop Semi Join  (cost=253.15..14642890.04 rows=1166 width=16)
+  Join Filter: st_dwithin(b.geom, h.geom, (r.radius_m)::double precision)
+  ->  Nested Loop  (cost=0.00..39863.78 rows=1165893 width=194)
+        ->  Seq Scan on building_v1 b  (cost=0.00..16545.89 rows=388631 width=190)
+        ->  CTE Scan on radius r  (cost=0.00..0.06 rows=3 width=4)
+  ->  Materialize  (cost=253.15..11875.37 rows=1 width=32)
+        ->  Bitmap Heap Scan on hotspot h  (cost=253.15..11875.36 rows=1 width=32)
+              ->  Bitmap Index Scan on hotspot_sensor_utc_date_idx  (cost=0.00..253.15 rows=533 width=0)
+```
+
+  The new form for 2021-02-02:
+
+```
+CTE passing_set
+  ->  Bitmap Heap Scan on hotspot h_1  (cost=443.04..12465.21 rows=1 width=73) (actual time=0.365..5.517 rows=518 loops=1)
+        Recheck Cond: (utc_date = '2021-02-02'::date)
+        ->  Bitmap Index Scan on hotspot_sensor_utc_date_idx  (cost=0.00..443.04 rows=540 width=0) (actual time=0.209..0.209 rows=533 loops=1)
+CTE nearby
+  ->  Nested Loop Left Join  (cost=5.00..2327.90 rows=1166 width=51) (actual time=0.629..7085.716 rows=1348409 loops=1)
+        ->  Nested Loop  (cost=4.71..1927.40 rows=1166 width=58) (actual time=0.595..1858.904 rows=1348409 loops=1)
+              ->  Nested Loop  (cost=0.00..0.11 rows=3 width=68) (actual time=0.370..7.206 rows=1554 loops=1)
+                    ->  CTE Scan on passing_set p  (cost=0.00..0.02 rows=1 width=64) (actual time=0.366..6.070 rows=518 loops=1)
+                    ->  CTE Scan on radius r_1  (cost=0.00..0.06 rows=3 width=4) (actual time=0.000..0.001 rows=3 loops=518)
+              ->  Bitmap Heap Scan on building_v1 b  (cost=4.71..642.04 rows=39 width=200) (actual time=0.129..1.062 rows=868 loops=1554)
+                    ->  Bitmap Index Scan on building_v1_geom_idx  (cost=0.00..4.70 rows=39 width=0) (actual time=0.117..0.117 rows=1218 loops=1554)
+        ->  Index Scan using mesh_block_pkey on mesh_block m_1  (actual time=0.003..0.003 rows=1 loops=1348409)
+Execution Time: 10940.405 ms
+```
+
+  The new form for 2026-11-17:
+
+```
+CTE passing_set
+  ->  Bitmap Heap Scan on hotspot h_1  (cost=443.04..93864.30 rows=7 width=73) (actual time=0.413..9.569 rows=4357 loops=1)
+        Recheck Cond: (utc_date = '2026-11-17'::date)
+        ->  Bitmap Index Scan on hotspot_sensor_utc_date_idx  (cost=0.00..443.04 rows=4468 width=0) (actual time=0.292..0.293 rows=4491 loops=1)
+CTE nearby
+  ->  Nested Loop Left Join  (cost=5.00..16294.72 rows=8161 width=51) (actual time=60.528..1032.613 rows=143042 loops=1)
+        ->  Nested Loop  (cost=4.71..13491.55 rows=8161 width=58) (actual time=60.482..440.442 rows=143042 loops=1)
+              ->  Nested Loop  (cost=0.00..0.55 rows=21 width=68) (actual time=59.781..74.037 rows=13071 loops=1)
+                    ->  CTE Scan on radius r_1  (cost=0.00..0.06 rows=3 width=4) (actual time=59.362..59.370 rows=3 loops=1)
+                    ->  CTE Scan on passing_set p  (cost=0.00..0.14 rows=7 width=64) (actual time=0.139..4.285 rows=4357 loops=3)
+              ->  Bitmap Heap Scan on building_v1 b  (cost=4.71..642.04 rows=39 width=200) (actual time=0.014..0.026 rows=11 loops=13071)
+                    ->  Bitmap Index Scan on building_v1_geom_idx  (cost=0.00..4.70 rows=39 width=0) (actual time=0.013..0.013 rows=15 loops=13071)
+        ->  Index Scan using mesh_block_pkey on mesh_block m_1  (actual time=0.004..0.004 rows=1 loops=143042)
+Execution Time: 5438.722 ms
+```
+
+  Neither new plan has a Seq Scan on building_v1 or an st_dwithin Join Filter. The `st_dwithin` condition appears only as a Filter on the bitmap heap scan of the building partition, after the index condition.
+- **Deployment.** The fix takes effect when main is next shipped with `deploy/ship.sh`; it has not been shipped at the time of writing.
