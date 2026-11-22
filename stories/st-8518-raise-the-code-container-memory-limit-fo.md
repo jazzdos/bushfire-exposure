@@ -52,4 +52,6 @@ During ref fetch-osm on luminosity (story st-83f8, 2026-11-22, Australia extract
 
 ## Implementation Notes
 
+- 2026-11-22T09:14:36.267Z: Shipped main b3abdb7 to luminosity with deploy/ship.sh on 2026-11-22 (exit 0, no migrations to apply). docker inspect: fire-exposure-code-1 HostConfig.Memory 6442450944 (6g), NanoCpus 1500000000, image fire-exposure:b3abdb7...; postgis 2g, webserver and daemon 512m unchanged. In the recreated container memory.max reads 6442450944 and memory.events oom_kill 0 (all counters 0). All 4 containers up, postgis and code healthy. free -m: 10188 MiB available after the ship.
+
 ## Questions
