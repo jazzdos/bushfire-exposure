@@ -35,6 +35,19 @@ WGS84_PRJ = (
     '298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433],'
     'AUTHORITY["EPSG","4326"]]'
 )
+# Exact text of the .prj files in the landed ABS 2021 GDA2020 zips. The mesh
+# block root authority code is unquoted; the Postal Area .prj has no authority
+# and relies on its .shp.xml WKID.
+REAL_MB_PRJ = (
+    'GEOGCS["GDA2020",DATUM["GDA2020",SPHEROID["GRS_1980",6378137.0,'
+    '298.257222101]],PRIMEM["Greenwich",0.0],'
+    'UNIT["Degree",0.0174532925199433],AUTHORITY["EPSG",7844]]'
+)
+REAL_POA_PRJ = (
+    'GEOGCS["GDA2020",DATUM["GDA2020",SPHEROID["GRS_1980",6378137.0,'
+    '298.257222101]],PRIMEM["Greenwich",0.0],'
+    'UNIT["Degree",0.0174532925199433]]'
+)
 GDA94_XML = (
     "<metadata><Esri><DataProperties><coordRef><peXml><![CDATA["
     "<GeographicCoordinateSystem><WKID>4283</WKID><LatestWKID>7844"
@@ -154,6 +167,51 @@ def test_read_source_epsg_ignores_latest_wkid(tmp_path: Path) -> None:
 def test_read_source_epsg_takes_the_last_authority_as_root(tmp_path: Path) -> None:
     (tmp_path / "a.prj").write_text(WGS84_PRJ)
     assert read_source_epsg(tmp_path / "a.shp") == 4326
+
+
+def test_read_source_epsg_reads_the_unquoted_real_mesh_block_prj(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.prj").write_text(REAL_MB_PRJ)
+    assert read_source_epsg(tmp_path / "a.shp") == 7844
+
+
+@pytest.mark.parametrize(
+    "text",
+    [REAL_MB_PRJ + "\n", REAL_MB_PRJ.replace('"EPSG",7844]]', '"EPSG", 7844] ]')],
+)
+def test_read_source_epsg_tolerates_whitespace_around_an_unquoted_code(
+    tmp_path: Path, text: str
+) -> None:
+    (tmp_path / "a.prj").write_text(text)
+    assert read_source_epsg(tmp_path / "a.shp") == 7844
+
+
+def test_unquoted_root_authority_of_another_crs_fails_the_check(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.prj").write_text(REAL_MB_PRJ.replace("7844", "4326"))
+    assert read_source_epsg(tmp_path / "a.shp") == 4326
+    with pytest.raises(CrsMismatchError, match="EPSG:4326"):
+        expect_epsg(tmp_path / "a.shp")
+
+
+def test_read_source_epsg_ignores_an_unquoted_authority_that_is_not_the_root(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "a.prj").write_text(
+        'GEOGCS["x",AUTHORITY["EPSG",7019],PRIMEM["Greenwich",0.0]]'
+    )
+    assert read_source_epsg(tmp_path / "a.shp") is None
+
+
+def test_real_poa_prj_takes_its_crs_from_the_escaped_shp_xml(tmp_path: Path) -> None:
+    (tmp_path / "a.prj").write_text(REAL_POA_PRJ)
+    (tmp_path / "a.shp.xml").write_text(
+        "<m><peXml>&lt;G&gt;&lt;WKID&gt;7844&lt;/WKID&gt;"
+        "&lt;LatestWKID&gt;7844&lt;/LatestWKID&gt;&lt;/G&gt;</peXml></m>"
+    )
+    assert read_source_epsg(tmp_path / "a.shp") == 7844
 
 
 def test_expect_epsg_names_file_and_found_code(tmp_path: Path) -> None:
@@ -428,6 +486,27 @@ def test_zip_input_loads_the_same_rows_and_digests_as_unpacked(
         f"SELECT {DIGEST_COLUMNS} FROM ref.abs_edition WHERE edition = 'zipped'"
     ).fetchone()
     assert zipped_digests == digests
+
+
+@pytest.mark.db
+def test_zip_with_unquoted_prj_and_no_shp_xml_passes_the_crs_check(
+    db_dsn: str, tmp_path: Path
+) -> None:
+    prepared(db_dsn)
+    root = copy_shapes(tmp_path)
+    mb_dir = root / "mb"
+    (mb_dir / f"{MB_NAME}.prj").write_text(REAL_MB_PRJ)
+    assert not list(mb_dir.glob("*.shp.xml"))
+    mb_zip = _zip_components(mb_dir, MB_NAME, tmp_path / "mb.zip")
+    poa_zip = _zip_components(root / "poa", POA_NAME, tmp_path / "poa.zip")
+    result = load_abs(
+        db_dsn,
+        **fixture_args(
+            mb_shapefile=mb_zip, poa_shapefile=poa_zip, workdir=tmp_path / "work"
+        ),
+    )
+    assert result.action == "loaded"
+    assert result.mesh_blocks == 4
 
 
 @pytest.mark.db

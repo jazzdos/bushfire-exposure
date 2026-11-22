@@ -72,7 +72,9 @@ STAGE_POA_TABLE: Final = "abs_poa_2021"
 LOCK_KEYS: Final = (0x46455850, 0x41425300)  # ASCII 'FEXP', then 'ABS' and a zero
 
 _STATE_CODE = re.compile(r"[0-9A-Za-z]{1,3}")
-_PRJ_ROOT_AUTHORITY = re.compile(r'AUTHORITY\["EPSG","(\d+)"\]\s*\]\s*$')
+_PRJ_ROOT_AUTHORITY = re.compile(
+    r'AUTHORITY\["EPSG",\s*(?:"(\d+)"|(\d+))\s*\]\s*\]\s*$'
+)
 _XML_WKID = re.compile(
     r"(?:<|&lt;)WKID(?:>|&gt;)\s*(\d+)\s*(?:</|&lt;/)WKID", re.IGNORECASE
 )
@@ -137,7 +139,8 @@ class AbsLoadResult:
 def read_source_epsg(shp: Path) -> int | None:
     """Return the authoritative EPSG code declared beside a shapefile, or None.
 
-    The `.prj` root CRS authority (its last one) wins; otherwise a WKID element
+    The `.prj` root CRS authority (its last one, with the code quoted or
+    unquoted) wins; otherwise a WKID element
     in `<shp>.xml` (raw, CDATA or escaped) is used. LatestWKID is ignored. A
     CRS is never guessed from coordinates.
     """
@@ -145,7 +148,7 @@ def read_source_epsg(shp: Path) -> int | None:
     if prj.is_file():
         match = _PRJ_ROOT_AUTHORITY.search(prj.read_text(errors="replace").strip())
         if match is not None:
-            return int(match.group(1))
+            return int(match.group(1) or match.group(2))
     xml = shp.with_name(shp.name + ".xml")
     if xml.is_file():
         found = _XML_WKID.search(xml.read_text(errors="replace"))
