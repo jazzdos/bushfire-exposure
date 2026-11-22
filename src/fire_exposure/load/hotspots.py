@@ -14,6 +14,10 @@ Re-run rules:
 6. The delete, the copy and the slice upsert share one transaction, so a crash
    mid-load leaves the previous rows. A per-date advisory lock serialises
    loaders touching the same UTC date, across sensors.
+7. After the slice commits (including unchanged and empty outcomes)
+   `core.hotspot` is analyzed in its own statement, outside the transaction, so
+   a date loaded seconds before the exposure step has planner statistics before
+   autovacuum runs.
 """
 
 import dataclasses
@@ -210,30 +214,35 @@ def copy_rows(
         return cur.rowcount
 
 
-def replace_slice(
+def analyze_hotspots(conn: psycopg.Connection[Any]) -> None:
+    """Run `ANALYZE core.hotspot` as its own autocommit statement.
+
+    This gives the planner statistics for a newly loaded date before the
+    exposure step runs. It must never run inside a transaction that holds other
+    work, because ANALYZE holds ShareUpdateExclusiveLock until commit and that
+    lock conflicts with itself. ANALYZE samples a fixed number of rows, so it
+    stays cheap. A failure is logged, not raised: the load has committed and
+    stale statistics only cost speed.
+    """
+    try:
+        conn.execute("ANALYZE core.hotspot")
+    except psycopg.Error:
+        logger.warning(
+            "ANALYZE core.hotspot failed; the planner may use stale statistics",
+            exc_info=True,
+        )
+
+
+def _replace_in_transaction(
     conn: psycopg.Connection[Any],
     sensor: str,
     utc_date: date,
     body_meta: SliceMeta,
-    rows: Sequence[Hotspot],
-    *,
-    allow_empty: bool = False,
+    unique: Sequence[Hotspot],
+    collapsed: int,
+    allow_empty: bool,
 ) -> SliceLoadResult:
-    """Replace the (sensor, utc_date) slice with `rows` in one transaction.
-
-    `conn` must be an autocommit connection, as returned by `connect()`.
-    """
-    if not conn.autocommit:
-        raise RuntimeError(
-            "replace_slice() needs an autocommit connection (use connect()); "
-            "otherwise the slice would not commit as one transaction"
-        )
-    if conn.info.transaction_status != TransactionStatus.IDLE:
-        raise RuntimeError(
-            "replace_slice() needs a connection that is not in a transaction"
-        )
-    unique, collapsed = validate_slice(sensor, utc_date, body_meta, rows)
-
+    """Delete, copy and upsert one slice in a single transaction."""
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(%s, %s)", date_lock_key(utc_date))
         existing = conn.execute(
@@ -289,3 +298,35 @@ def replace_slice(
     return SliceLoadResult(
         "replaced" if existing is not None else "created", len(unique), collapsed
     )
+
+
+def replace_slice(
+    conn: psycopg.Connection[Any],
+    sensor: str,
+    utc_date: date,
+    body_meta: SliceMeta,
+    rows: Sequence[Hotspot],
+    *,
+    allow_empty: bool = False,
+) -> SliceLoadResult:
+    """Replace the (sensor, utc_date) slice with `rows` in one transaction.
+
+    `conn` must be an autocommit connection, as returned by `connect()`. Once
+    the transaction commits, `core.hotspot` is analyzed (rule 7).
+    """
+    if not conn.autocommit:
+        raise RuntimeError(
+            "replace_slice() needs an autocommit connection (use connect()); "
+            "otherwise the slice would not commit as one transaction"
+        )
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise RuntimeError(
+            "replace_slice() needs a connection that is not in a transaction"
+        )
+    unique, collapsed = validate_slice(sensor, utc_date, body_meta, rows)
+
+    result = _replace_in_transaction(
+        conn, sensor, utc_date, body_meta, unique, collapsed, allow_empty
+    )
+    analyze_hotspots(conn)
+    return result
