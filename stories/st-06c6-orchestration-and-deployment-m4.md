@@ -7,7 +7,7 @@ depends_on: [st-0be7, st-20e4, st-2870, st-445e, st-591e, st-66d1, st-83f8, st-b
 touches: []
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-22
 parked_complexity: routine
 ---
 ## Description
@@ -32,6 +32,7 @@ Board conventions are in epic E0 and AGENTS.md.
 ## Implementation Notes
 
 - 2026-11-20T07:22:25.473Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-0be7,st-20e4,st-2870,st-445e,st-591e,st-66d1,st-83f8,st-b2da), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+- 2026-11-22T12:01:07.206Z: Closed per option (c) approved 2026-11-20: all eight child stories (st-0be7, st-20e4, st-2870, st-445e, st-591e, st-66d1, st-83f8, st-b2da) are done; st-83f8 merged 2026-11-22 with daily_refresh and run_failure_alert running on luminosity. Discovered follow-ups st-5424, st-deb5 and st-e5b7 carry no epic field and stay open on the board.
 
 ## Questions
 
