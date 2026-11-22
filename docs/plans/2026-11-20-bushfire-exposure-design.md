@@ -138,7 +138,7 @@ For each postcode and radius the snapshot carries OSM buildings exposed, ABS 202
 
 - FIRMS answers a bad MAP_KEY with HTTP 400 (area API) or 401 (`data_availability`) and the plain-text body `Invalid MAP_KEY.`; a DAY_RANGE outside 1 to 5 or an unknown source gives 400 with `Invalid day range. Expects [1..5].` or `Invalid source.` (observed 2026-11-20). The rate-limit response was not observed, so the client classifies by body text on any status, and the CSV header check still runs on every 200 body. These become `FirmsAuthError` (no retry), `FirmsRateLimited` and `FirmsRequestError`.
 - 429, 5xx and timeouts retry with exponential backoff and an injectable `sleep` (swan-wetland-change `raster/retry.py`). Other 4xx fail at once.
-- A body without a trailing newline, or with fewer parsed rows than lines, is rejected as truncated.
+- A body is rejected as truncated when its parsed rows do not equal its data lines. A body with no trailing newline is accepted only when its last row has the header's field count and a non-empty last field; live FIRMS area CSV bodies carry no trailing newline.
 
 ### Partial runs
 

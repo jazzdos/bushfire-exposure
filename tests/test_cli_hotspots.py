@@ -130,6 +130,24 @@ def test_hotspots_fetches_lands_logs_and_loads(
 
 
 @pytest.mark.db
+def test_body_without_trailing_newline_lands_and_loads(
+    dsn: str, env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = BODY.rstrip("\n")
+    install_firms(monkeypatch, [body])
+    result = run_cli("hotspots", "--date", DAY, "--sensor", SENSOR)
+    assert result.exit_code == 0, result.output
+    assert one(dsn, "SELECT count(*) FROM core.hotspot") == 20
+    assert one(dsn, "SELECT count(*) FROM core.hotspot_slice") == 1
+    files = raw_files(env, "firms_viirs_noaa20_nrt")
+    assert len(files) == 1
+    assert files[0].read_bytes() == body.encode("utf-8")
+    loaded = run_cli("load", "--date", DAY)
+    assert loaded.exit_code == 0, loaded.output
+    assert one(dsn, "SELECT count(*) FROM core.hotspot") == 20
+
+
+@pytest.mark.db
 def test_refetch_with_new_bytes_lands_both_and_load_uses_newest(
     dsn: str, env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
