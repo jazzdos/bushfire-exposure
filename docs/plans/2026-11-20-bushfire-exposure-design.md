@@ -82,7 +82,7 @@ A `publish` asset writes a static MapLibre page, per-postcode CSV and GeoJSON, a
 | `meta.fetch_log` | One row per raw file: dataset, `as_of` (`YYYYMMDDTHHMMSSZ`), URL with key removed, sha256, bytes. A load reads the newest row per (sensor, date) | Append only |
 | `meta.verify` | One row per weekly check: window, sensor, match rate, outcome | Append only |
 | `core.hotspot_slice` | (sensor, UTC date): product (NRT or SP), FIRMS `version`, source sha256, row count, `run_id` | Upsert |
-| `core.hotspot` | `hotspot_id` = sha1 of lon and lat (5 dp), minute, instrument, satellite; raw columns kept; confidence mapped to percent; FRP; scan and track; `type` (SP only); geometry | Whole (sensor, date) slice replaced in one transaction |
+| `core.hotspot` | `hotspot_id` = sha1 of lon and lat (5 dp), minute, instrument, satellite; raw columns kept; confidence mapped to percent; FRP; scan and track; `type` (SP only); geometry | Whole (sensor, date) slice replaced in one transaction, then `ANALYZE core.hotspot` in its own statement so the planner has statistics for the new date before the exposure step |
 | `ref.building_version` | One row per OSM extract: extract date, sha256, row count | Insert |
 | `ref.building` | (osm_type, osm_id), list-partitioned by `version_id`; geometry; assigned `mb_code_2021` | Monthly refresh; old versions kept |
 | `ref.mesh_block` | `mb_code_2021`: geometry, dwellings, persons, Postal Area code | Once per ASGS edition |

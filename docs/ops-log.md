@@ -242,3 +242,20 @@ Story st-83f8 saw `docker stats` for the code container read 3980.3 MiB of its 4
 - **Host memory when the limit was chosen.** `free -m` on luminosity: 15769 total, 5343 used, 10425 available, swap 3285 of 8191 used.
 - **Choice.** The anonymous peak is 4140.2 MiB (extract, anon plus swap). The smallest whole-gigabyte limit with that peak at or below 80% is 6g: 4140.2 MiB is 67.4% of 6144 MiB, and 80.9% of the 5120 MiB that 5g gives. Using the resident anon figure alone (3976.0 MiB, bounded by the limit) would give 5g (77.7% of 5120 MiB), but that figure was squeezed by the limit, so the swapped anon is counted. osmium's `-v` peak virtual size (`VmPeak`) of 4177 MBytes is 81.6% of 5120 MiB and 68.0% of 6144 MiB, an upper bound for the osmium process that is consistent with this result. The choice rests on the 4140.2 MiB figure alone. The limit takes effect at the next ship. The stack's limits become 6g, 2g, 512m and 512m, 9 GiB in total against 10425 MiB available, and the limits are caps rather than steady use.
 - **Limit change.** The code container `mem_limit` changes from 4g to 6g. When it was set, luminosity had 10425 MiB of memory available. The measured anonymous peak of 4140.2 MiB is 67.4% of the new 6144 MiB limit (4140.2 / 6144), which is at most 80%. The code container `cpus` stays 1.5. `deploy/compose.yaml` and `tests/test_deploy_config.py` carry the change. The limit takes effect when main is next shipped with `deploy/ship.sh`; it has not been shipped at the time of writing.
+
+## 2026-11-22 Exposure plan for a newly loaded date
+
+Story st-83f8 saw the exposure step for 2026-11-20 run 44 min before it was cancelled, and the one for 2026-11-21 took 41 min, while 2026-11-17 to 19 took 52 to 61 s. A rerun at 11:08Z with current statistics took 120 s for the 2026-11-20 exposure step. Story st-5424 found the cause and changed the loader.
+
+- **Symptom.** Exposure step times: 2026-11-20 44 min (cancelled), 2026-11-21 41 min, 2026-11-17 to 19 52 to 61 s, 2026-11-20 rerun at 11:08Z 120 s.
+- **Cause.** The daily asset loads a date's hotspots, then `compute_exposure` plans `exposure_daily.sql` seconds later, before autovacuum has analyzed `core.hotspot`. With no `pg_stats` entry for the new `utc_date`, the planner estimates 1 hotspot row. In the exposed CTE it then chooses a Nested Loop Semi Join over every building and radius (388631 x 3 rows) against a Materialize of the date's hotspots, with `st_dwithin` as an unindexed join filter. That is about 4 billion distance calls for 3589 passing hotspots on the 1 CPU postgis container. With statistics the planner uses an index scan on `hotspot_geom_gist`.
+- **Evidence.**
+  - Autoanalyze of `core.hotspot` ran at about :06 past each minute, 3 autoanalyzes in the run.
+  - The 2026-11-20 exposure step started 10:19:02Z, 4 s before the analyze that first included that date.
+  - The 2026-11-19 exposure step started 10:19:07Z and took 61 s.
+  - The 2026-11-21 exposure step started 10:21:28Z, before the 10:22:06Z analyze.
+  - `EXPLAIN` for a date not yet in `pg_stats` (2026-11-22) showed the slow plan.
+  - Every `daily_refresh` tick computes exposure for a date loaded seconds earlier, so every daily run took this path. Peak-season hotspot counts would push it to hours.
+- **Fix.** `replace_slice` runs `ANALYZE core.hotspot` as its own autocommit statement after the slice transaction commits, outside the `compute_exposure` transaction. `ANALYZE` holds `ShareUpdateExclusiveLock` until commit and that lock conflicts with itself, so inside the exposure transaction it would serialize two concurrent runs. It also runs for unchanged and empty slices. A failed `ANALYZE` logs a warning and does not fail the load. The cost is small because `ANALYZE` samples a fixed number of rows.
+- **Test.** `tests/test_hotspot_analyze.py`.
+- **Deployment.** The fix takes effect when main is next shipped with `deploy/ship.sh`; it has not been shipped at the time of writing.
