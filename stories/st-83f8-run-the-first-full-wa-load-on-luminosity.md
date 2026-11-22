@@ -4,7 +4,7 @@ title: Run the first full WA load on luminosity
 type: chore
 epic: st-06c6
 priority: P1
-depends_on: [st-66d1, st-d6af, st-f985, st-3931]
+depends_on: [st-66d1, st-d6af, st-f985, st-3931, st-8907]
 touches: [docs/ops-log.md, data/SOURCES.md, docs/walkthroughs/25-first-load.md]
 exclusive: false
 created: 2026-11-20
@@ -25,67 +25,44 @@ Ends M2 and M4 with real data. On luminosity, through the deployed stack: `ref f
 
 ## Implementation Plan
 
-# Plan for st-83f8: first full WA load on luminosity
+# Plan for st-83f8 (attempt 2): first full WA load on luminosity
 
-This story is almost all live operations on luminosity, followed by three tracked-file edits. Findings from the worktree and a read-only look at luminosity:
+Verified in the worktree and read-only on luminosity on 2026-11-22:
 
-- **Deployed release is stale.** `~/projects/fire-exposure/current` on luminosity points at `ecbd43d`. Main is `192a3e0`, which includes st-0be7 and st-d6af (Kuma removed, four `op://` refs). `deploy/ship.sh <40-char main sha>` must run first. It builds on luminosity, migrates, flips `current` and restarts `fire-exposure.service`. The restart takes about 6 s and touches nothing else.
-- **Stack is up.** Four containers: `fire-exposure-{postgis,code,dagster-webserver,dagster-daemon}-1`. Dagster is 1.13.31. `/mnt/data` has 2.3T free.
-- **How to run the CLI.** The `code` container already has `FIRE_EXPOSURE_DSN`, `FIRMS_MAP_KEY`, `FIRE_EXPOSURE_DATA_ROOT`, `osmium` and `gdal-bin`, so `docker exec fire-exposure-code-1 fire-exposure ...` needs no secrets and no `op run`. Because exec'd processes share the code container's cgroup, the docker stats memory figure covers them, which is what the 80% of `mem_limit` check needs. Plain `docker exec` has no `-T`; leave off `-t` for a non-tty.
-- **Database access.** `ssh luminosity 'docker exec -i fire-exposure-postgis-1 psql -U postgres -d exposure -At' <<< "SQL"`. The `dagster` database is `-d dagster`.
-- **mem_limits.** code 4g (80% is 3.2 GiB), postgis 2g (1.6 GiB), webserver and daemon 512m (409.6 MiB). The daemon and webserver may well exceed 80%.
-- **Tests that must change.** `tests/test_abs_fetch.py::test_sources_register_rows` asserts `retrieved == ""` and `sha256 == ""` for the four ABS rows. Filling `data/SOURCES.md` breaks it, so it is rewritten to require an ISO date and a 64-hex sha. `tests/test_osm_fetch.py::test_sources_row` gets the same extra assertions for `osm_buildings`.
-- **Rules that shape the plan.**
-  - Do not commit. Do not edit `stories/**` by hand; file discovered-work stories with the `story create` CLI only.
-  - Do not run the full suite.
-  - `docs/ops-log.md` becomes public. It gets counts and results only: no other stacks' container names, addresses or paths, no IPv4 addresses, no absolute home-directory paths, no emails, no MAP_KEY, no webhook.
-  - Chat and docs prose is flat and factual, with no em dashes.
-- **Evidence file.** The tasks run in order and hand figures to each other through `/tmp/st-83f8-evidence.md`. It is untracked and holds no secrets. Raw logs stay on luminosity under `~/projects/fire-exposure/load-checks/`.
-- **Ordering.** The load order is: ship, ABS fetch and load, OSM fetch and load, Dagster backfill of the 5 latest dates, checks, then turn on the schedule and the failure sensor. The schedule goes on after the backfill is verified so a broken first run cannot raise scheduled alerts. `ref.building` needs `ref.mesh_block` loaded first, which is why ABS comes before OSM.
-- **Unmet-AC rule.** If an acceptance criterion cannot be met honestly, record the fact in the ops-log. Examples: a date with no exposed WA buildings gives zero `mart.exposure_daily` rows, or `check` exits 3. Do not fabricate rows, do not substitute other dates, and write the escalation paragraph if blocked.
+- The worktree HEAD, local `main` and the branch all sit at `d7b4a430016aa2f98cf7b1dda9b56d1f1ed4b050` (includes st-f985 and st-3931). `deploy/ship.sh` requires the sha to be an ancestor of local `main`; it is.
+- luminosity runs release `192a3e0` and must be re-shipped at `d7b4a43`. Four fire-exposure containers are up. The old sampler is stopped (`stats.pid` is stale, `stats-attempt1.log` is kept). The raw tree holds the four ABS files from the attempt-1 fetch (as_of `20261122T042845Z`). Never fetch ABS again and never touch the raw tree.
+- The `code` container holds the DSN, data root, `osmium` and `gdal-bin`, so `docker exec fire-exposure-code-1 fire-exposure ...` needs no secrets. Dagster CLI works in the daemon container with `-w /opt/dagster/workspace.yaml` (code location `fire_exposure`, grpc server `code:4000`).
+- `daily_assets` (firms_raw, hotspots, exposure_daily) is partitioned by `DailyPartitionsDefinition(start 2020-07-01, UTC)`. Schedule `daily_refresh` (cron 17 2 * * * UTC) requests the five previous UTC dates. Sensor `run_failure_alert` is in `definitions.py`. Runs launch in the code container (DefaultRunLauncher), at most 2 at once.
+- `mem_limit`: postgis 2g (80% = 1638.4 MiB), code 4g (3276.8 MiB), webserver and daemon 512m (409.6 MiB).
+- `data/SOURCES.md` has empty retrieved and sha256 cells for the four ABS rows and `osm_buildings`. Nothing in `src/` upserts the register, so it is filled by hand through `fire_exposure.source_register.upsert`.
+- `tests/test_abs_fetch.py::test_sources_register_rows` asserts empty retrieved and sha256 cells and must change. `tests/test_osm_fetch.py::test_sources_row` gets matching assertions.
 
-## Steps
+Hand-off file between tasks: `~/.claude/jobs/baa0d544/tmp/st-83f8-evidence2.md` (untracked, outside the repo, no secrets). Attempt-1 evidence is in `st-83f8-evidence.md` in the same directory. Raw logs stay on luminosity under `~/projects/fire-exposure/load-checks/`.
 
-1. **Preflight, ship and sampler** (task T1).
-   - Record luminosity's current sha, the main sha, `df` and `du` for the data root's `raw`, `interim`, `pg` and `dagster` trees, and the count of running containers.
-   - Run `deploy/ship.sh --dry-run`, then `deploy/ship.sh <main sha>`.
-   - Verify the four containers are healthy, `current` points at the new sha, `FIRE_EXPOSURE_GIT_SHA` in the code container equals it, and `meta.schema_migrations` is complete.
-   - Start the background `docker stats` sampler on luminosity, writing to `~/projects/fire-exposure/load-checks/stats.log` and logging its PID.
-2. **ABS** (task T2).
-   - Run `ref fetch-abs` without `--yes` to print the byte estimate, then with `--yes` if it refuses over the 200 MB threshold.
-   - Run `ref load-abs`, timing each command.
-   - Count WA mesh blocks in the landed ABS zip with `ogrinfo`, filtering `STE_CODE21` to the state code that `load-abs` prints.
-   - Query `ref.mesh_block` (total and geom NULL), `ref.postal_area` and `meta.fetch_log` (sha256 and as_of per ABS dataset).
-   - The AC requires the two mesh block numbers to be equal.
-3. **OSM** (task T3).
-   - Run `ref fetch-osm` without `--yes` to print the extract name and byte estimate, then with `--yes` and `--threshold-mb 1500`, detached with nohup and polled.
-   - Run `ref load-osm`, also timed.
-   - Record the `ref.building_version` row (extract_date, source_sha256, filtered_sha256, row_count) and the `meta.fetch_log` row for the filtered PBF.
-   - Record `ref.building_current` count and the NULL `mb_code_2021` share.
-   - If that share is above 1%, file a discovered-work story with the story CLI.
-4. **Dagster** (task T4).
-   - Backfill the `daily_assets` job for the 5 latest complete UTC dates (yesterday back to five days ago) with `dagster job backfill` inside the daemon container.
-   - Monitor through the `dagster` database until all runs finish.
-   - Check `mart.exposure_daily` and `mart.exposure_computed` per date.
-   - Run `fire-exposure check --date D` for each date and expect exit 0 or 4.
-   - Start the `daily_refresh` schedule and the `run_failure_alert` sensor, confirm RUNNING, and record the next tick time via GraphQL.
-   - Stop the sampler, compute peak memory per service and compare with 80% of each `mem_limit`.
-   - If any service peaked above 80%, file a discovered-work story to raise its limit.
-5. **Repo files** (task T5).
-   - Update `data/SOURCES.md` using `fire_exposure.source_register.upsert` (retrieved is a date, sha256 comes from `meta.fetch_log` and `ref.building_version`).
-   - Update the two source tests.
-   - Add the ops-log entry to `docs/ops-log.md`.
-   - Write `docs/walkthroughs/25-first-load.md` with the four H2 headings.
-   - Run only the two targeted tests, ruff, mypy and `scripts/scan-identity`.
+Rules for every task: no commits, no edits under `stories/**`, no full test suite, no story filing by task agents (they report figures; the orchestrator files stories), no secrets in any output, flat prose with no em dashes, and tracked text never holds an absolute home path, IPv4 address, email or ssh username. If a live step hits a loader defect, stop, capture the exact error and state, and report it in the final message without fixing.
+
+## Steps (one batch per task, strictly sequential)
+
+1. **T1 preflight, ship, sampler.** Record preflight state; `deploy/ship.sh --dry-run` then `deploy/ship.sh d7b4a430016aa2f98cf7b1dda9b56d1f1ed4b050`; verify four healthy containers, `current` symlink, `FIRE_EXPOSURE_GIT_SHA`, migrations complete; start a fresh detached `docker stats` sampler on the four fire-exposure containers only, with its pid file.
+2. **T2 ABS load.** Run `ref load-abs` only (timed, logged). Independent WA mesh block count from the landed zip with `ogrinfo` against `ref.mesh_block` count; postal area count; abs_edition; geometry repairs.
+3. **T3 OSM.** `ref fetch-osm` estimate, then `--yes --threshold-mb 1500` detached and polled; `ref load-osm` timed; `ref.building_version`, `ref.building_current` count, NULL `mb_code_2021` share, disk use.
+4. **T4 Dagster.** Backfill `daily_assets` for the five latest complete UTC dates; verify `mart.exposure_daily` rows and `fire-exposure check` exit codes; only after that start `daily_refresh` and `run_failure_alert`; record the next tick; stop the sampler and compute peak memory per service against 80% of each `mem_limit`.
+5. **T5 repo files.** Tighten the two source tests first (they fail), fill `data/SOURCES.md` via `upsert` (they pass), append the ops-log entry, write `docs/walkthroughs/25-first-load.md`, run only the two targeted tests, ruff, mypy and `scripts/scan-identity`.
 
 ## What the tests prove
 
-- The tightened `test_sources_register_rows` proves each ABS register row carries a retrieved date (YYYY-MM-DD) and a full sha256. `test_sources_row` proves the same for `osm_buildings` and that the cell starts with the 64-hex source sha.
-- `scripts/scan-identity` proves the new tracked text has no identity leaks. Its only output should be the known `stories/st-445e` and `stories/st-6527` baseline lines.
-- The operational acceptance criteria are proved by the recorded queries, which are quoted in the ops-log entry, not by pytest.
+- `test_sources_register_rows` proves each of the four ABS register rows has a YYYY-MM-DD retrieved date and a 64-hex sha256. `test_sources_row` proves the same for `osm_buildings`, with the cell in the form `<source sha> (filtered <filtered sha>)`.
+- `scripts/scan-identity` proves the new tracked text leaks no identity (only the known baseline lines under `stories/st-445e` and `stories/st-6527` may print).
+- The operational acceptance criteria are proved by the recorded SQL results, `check` exit codes and Dagster state quoted in the ops-log entry, not by pytest.
+
+## Unmet-AC rule
+
+If an acceptance criterion cannot be met honestly (a date with no exposed WA buildings gives zero `mart.exposure_daily` rows, `check` exits 3, counts differ), record the fact in the ops-log. Do not fabricate rows, substitute dates or edit data to force a match. Write the escalation paragraph to `<git-dir>/claude-escalation.md` only if blocked.
 
 ## Implementation Notes
 
 - 2026-11-22T04:31:42.036Z: Attempt 1 (2026-11-22, build-flow): main 192a3e0 shipped to luminosity at 04:25Z (exit 0, no migrations pending, 4 containers healthy, other stacks untouched). ref fetch-abs landed the four ABS files (304M in the raw tree, 4 meta.fetch_log rows). ref load-abs then exited 1: the mesh block .prj has an unquoted EPSG code that the loader's root-authority regex rejects. Filed st-f985 for the fix and added it to depends_on. Nothing was loaded into ref. The docker stats sampler was stopped; its partial log is kept on luminosity as load-checks/stats-attempt1.log. Next attempt: ship current main (with st-f985), start a fresh sampler, run ref load-abs without re-fetching, then the OSM, Dagster and docs steps of the recorded plan.
+- 2026-11-22T06:38:36.632Z: Attempt 2 (2026-11-22): shipped d7b4a43 (exit 0, no migrations pending, 4 containers healthy, 29 host containers before and after). ref load-abs rc 0 in 101 s: ref.mesh_block 43322 (5 without geometry), equal to the independent ogrinfo WA count 43322; ref.postal_area 385 (9494 and 9797 skipped); 0 geometry repairs. ref fetch-osm stopped at the estimate: Geofabrik australia-latest redirects to australia-261121.osm.pbf, which returns HTTP 404 (the directory page lists it; 261120 returns 200). No OSM data, Dagster backfill or schedule change yet. Sampler stopped at 06:38Z; peaks postgis 369.8 MiB, code 656.8, webserver 128.1, daemon 114.8 (all under 80%). Polling Geofabrik for up to 90 minutes before retrying the OSM, Dagster and docs steps.
+- 2026-11-22T07:49:49.321Z: Attempt 2 segment 2 (2026-11-22). OSM loaded on luminosity: ref fetch-osm rc 0 in 291 s (australia-261121.osm.pbf, 977.0 MB; the dated file had returned HTTP 404 from about 06:24Z until 07:08Z), ref load-osm rc 0 in 45 s; ref.building_version 1 row (extract_date 2026-11-21, row_count 388631); ref.building_current 388631, NULL mb_code_2021 387 (0.100%, under 1%). Dagster backfill vxlphykv of daily_assets for 2026-11-17 to 2026-11-21 failed all 5 runs at firms_raw with FirmsTruncatedError: the live FIRMS area CSV has no trailing newline (filed st-8907, now a dependency). mart.exposure_daily 0 rows, core.hotspot 0, no checks run, daily_refresh and run_failure_alert still STOPPED. Code container peaked 3980.3 MiB of 4 GiB (97.2%) during the osmium clip, no OOM kill (filed st-8518). Geofabrik unserved-latest gap filed as st-deb5. Branch story/st-83f8 carries one commit with SOURCES.md (ABS and OSM rows), two tightened tests, the ops-log entry and walkthrough 25, written for this partial result. Next attempt, after st-8907 merges: ship current main with deploy/ship.sh; do NOT re-fetch or reload ABS or OSM (already loaded; the raw tree is irreplaceable); restart the memory sampler; backfill the 5 latest complete UTC dates; run fire-exposure check per date; start daily_refresh and run_failure_alert only if healthy and record the next tick; then update the ops-log entry and walkthrough 25, which now state criteria 3 and 4 as not met.
 
 ## Questions
