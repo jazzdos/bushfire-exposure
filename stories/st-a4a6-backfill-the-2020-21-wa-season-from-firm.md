@@ -5,11 +5,11 @@ type: chore
 epic: st-1380
 priority: P1
 complexity: hard
-depends_on: [st-83f8]
+depends_on: [st-83f8, st-5424]
 touches: [docs/ops-log.md, docs/walkthroughs/27-backfill.md]
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-22
 ---
 ## Description
 
@@ -28,5 +28,7 @@ Launch a Dagster backfill of the 365 partitions from 2020-07-01 to 2021-06-30. T
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-11-22T12:02:31.816Z: 2026-11-22: waits on st-5424. In st-83f8 the exposure step for a freshly loaded date ran 40 to 44 min for about 2400 to 3600 passing hotspots, against about 2 min once core.hotspot was analyzed, because the transform is planned before autovacuum analyzes the new date. This backfill loads 365 new dates into a table that grows past the 10% autoanalyze threshold, so most dates would take the slow plan, and peak fire days would take hours each. Planner note for the next attempt: after st-5424 ships, time one dense partition (for example 2021-02-02) before launching all 365, because the indexed plan probes hotspot_geom_gist across every loaded date and its cost may grow as the season accumulates; ANALYZE does not fix that.
 
 ## Questions
