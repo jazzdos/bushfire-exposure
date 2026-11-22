@@ -323,3 +323,116 @@ def test_read_mb_poa_raises_when_header_has_no_data_rows(tmp_path: Path) -> None
     )
     with pytest.raises(AbsLayoutError, match="no Mesh Block rows"):
         read_mb_poa(path)
+
+
+NON_SPATIAL = ["SHIPPING", "MIGRATORY", "OFFSHORE", "NOUSUALRESIDENCE"]
+REAL_FOOTER = [
+    [None],
+    [
+        "Cells in this table have been randomly adjusted to avoid the release of "
+        "confidential data."
+    ],
+    [None],
+    ["© Commonwealth of Australia 2022"],
+]
+
+
+def _category_row(
+    category: str,
+    area: Any = None,
+    dwelling: Any = 0,
+    person: Any = 5,
+    code: str = "50000010000",
+) -> list[Any]:
+    return [code, category, area, dwelling, person, 5]
+
+
+def _table_5(tmp_path: Path, *data_rows: Sequence[Any], footer: bool = False) -> Path:
+    padding: list[list[Any]] = [[None] for _ in range(6)]
+    rows = [*padding, COUNTS_HEADER, *data_rows, *(REAL_FOOTER if footer else [])]
+    return _write_sheets(tmp_path / "table5.xlsx", {"Table 5": rows})
+
+
+def test_read_mb_counts_accepts_non_spatial_rows_with_blank_cells_and_real_footer(
+    tmp_path: Path,
+) -> None:
+    path = _table_5(
+        tmp_path,
+        _category_row("Residential", 0.04, 12, 31, "50000010000"),
+        _category_row("SHIPPING", None, 0, 0, "50000020000"),
+        _category_row("MIGRATORY", None, 0, 0, "50000030000"),
+        _category_row("OFFSHORE", None, 0, 0, "50000040000"),
+        _category_row("NOUSUALRESIDENCE", None, None, 8055, "50000009499"),
+        footer=True,
+    )
+    assert read_mb_counts(path, "5") == [
+        MbCount("50000009499", "NOUSUALRESIDENCE", None, 0, 8055),
+        MbCount("50000010000", "Residential", 0.04, 12, 31),
+        MbCount("50000020000", "SHIPPING", None, 0, 0),
+        MbCount("50000030000", "MIGRATORY", None, 0, 0),
+        MbCount("50000040000", "OFFSHORE", None, 0, 0),
+    ]
+
+
+@pytest.mark.parametrize("blank", [None, "   "], ids=["none", "whitespace"])
+@pytest.mark.parametrize("category", NON_SPATIAL)
+def test_blank_area_is_accepted_on_non_spatial_categories(
+    tmp_path: Path, category: str, blank: Any
+) -> None:
+    path = _table_5(tmp_path, _category_row(category, blank, 0, 5))
+    [count] = read_mb_counts(path, "5")
+    assert count.area_albers_sqkm is None
+
+
+@pytest.mark.parametrize(
+    "bad_area", [None, "   ", "n/a"], ids=["none", "blank", "text"]
+)
+def test_bad_area_on_residential_raises(tmp_path: Path, bad_area: Any) -> None:
+    path = _table_5(tmp_path, _category_row("Residential", bad_area, 12, 31))
+    with pytest.raises(AbsLayoutError, match=r"AREA_ALBERS_SQKM.*Table 5"):
+        read_mb_counts(path, "5")
+
+
+def test_text_area_on_non_spatial_category_raises(tmp_path: Path) -> None:
+    path = _table_5(tmp_path, _category_row("SHIPPING", "n/a", 0, 0))
+    with pytest.raises(AbsLayoutError, match=r"AREA_ALBERS_SQKM.*Table 5"):
+        read_mb_counts(path, "5")
+
+
+@pytest.mark.parametrize(
+    "bad_dwelling", [None, "   ", "n/a"], ids=["none", "blank", "text"]
+)
+@pytest.mark.parametrize(
+    "category", ["SHIPPING", "MIGRATORY", "OFFSHORE", "Residential"]
+)
+def test_bad_dwelling_raises_except_on_no_usual_residence(
+    tmp_path: Path, category: str, bad_dwelling: Any
+) -> None:
+    area = 0.04 if category == "Residential" else None
+    path = _table_5(tmp_path, _category_row(category, area, bad_dwelling, 5))
+    with pytest.raises(AbsLayoutError, match=r"Dwelling.*Table 5"):
+        read_mb_counts(path, "5")
+
+
+def test_text_dwelling_on_no_usual_residence_raises(tmp_path: Path) -> None:
+    path = _table_5(tmp_path, _category_row("NOUSUALRESIDENCE", None, "n/a", 5))
+    with pytest.raises(AbsLayoutError, match=r"Dwelling.*Table 5"):
+        read_mb_counts(path, "5")
+
+
+@pytest.mark.parametrize("blank", [None, "   "], ids=["none", "whitespace"])
+def test_blank_dwelling_on_no_usual_residence_is_stored_as_zero(
+    tmp_path: Path, blank: Any
+) -> None:
+    path = _table_5(tmp_path, _category_row("NOUSUALRESIDENCE", None, blank, 8055))
+    [count] = read_mb_counts(path, "5")
+    assert count.dwellings == 0
+    assert count.persons == 8055
+
+
+@pytest.mark.parametrize("category", ["Residential", "NOUSUALRESIDENCE"])
+def test_blank_person_raises_on_every_category(tmp_path: Path, category: str) -> None:
+    area = 0.04 if category == "Residential" else None
+    path = _table_5(tmp_path, _category_row(category, area, 12, None))
+    with pytest.raises(AbsLayoutError, match=r"Person.*Table 5"):
+        read_mb_counts(path, "5")
