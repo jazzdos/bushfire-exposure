@@ -71,7 +71,6 @@ services:
       FIRE_EXPOSURE_DSN: postgresql://postgres@postgis:5432/exposure
       FIRMS_MAP_KEY: ${FIRMS_MAP_KEY}
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
-      KUMA_PUSH_URL: ${KUMA_PUSH_URL}
       FIRE_EXPOSURE_DATA_ROOT: /mnt/data/fire-exposure
       FIRE_EXPOSURE_LOG_ROOT: /logs
     volumes:

@@ -42,6 +42,9 @@ HOST_USER: Final = "${FIRE_EXPOSURE_UID}:${FIRE_EXPOSURE_GID}"
 DAGSTER_HOME: Final = "/opt/dagster/dagster_home"
 DATA_ROOT: Final = "/mnt/data/fire-exposure"
 SHA: Final = "0123456789abcdef0123456789abcdef01234567"
+# Retired variable; the name is assembled so a repo-wide grep for the old
+# tool stays empty.
+RETIRED_HEARTBEAT_VARIABLE: Final = "KU" + "MA_PUSH_URL"
 
 # Dummy values only; 127.0.0.1 is allowlisted by scripts/scan-identity.
 DUMMY_ENV: Final = {
@@ -52,7 +55,6 @@ DUMMY_ENV: Final = {
     "POSTGRES_PASSWORD": "not-a-real-password",
     "FIRMS_MAP_KEY": "not-a-real-map-key",
     "DISCORD_WEBHOOK_URL": "https://discord.invalid/not-a-real-webhook",
-    "KUMA_PUSH_URL": "https://kuma.invalid/not-a-real-push",
 }
 
 
@@ -149,7 +151,7 @@ def test_compose_requires_non_secret_variable_to_be_set(variable: str) -> None:
 def test_compose_never_guards_a_secret() -> None:
     # `config` prints guarded values, so a guarded secret would be printed.
     guards = str(_load_yaml(COMPOSE)["x-required"])
-    for secret in ("POSTGRES_PASSWORD", "FIRMS_MAP_KEY", "WEBHOOK", "KUMA"):
+    for secret in ("POSTGRES_PASSWORD", "FIRMS_MAP_KEY", "WEBHOOK"):
         assert secret not in guards
 
 
@@ -221,7 +223,7 @@ def test_code_service_mounts_data_and_logs_and_gets_the_secrets() -> None:
         environment["FIRE_EXPOSURE_DSN"]
         == "postgresql://postgres@postgis:5432/exposure"
     )
-    for variable in ("FIRMS_MAP_KEY", "DISCORD_WEBHOOK_URL", "KUMA_PUSH_URL"):
+    for variable in ("FIRMS_MAP_KEY", "DISCORD_WEBHOOK_URL"):
         assert environment[variable] == "${" + variable + "}"
 
 
@@ -323,10 +325,21 @@ def test_env_tpl_names_each_secret_in_the_fire_exposure_item() -> None:
             "FIRMS_MAP_KEY",
             "POSTGRES_PASSWORD",
             "DISCORD_WEBHOOK_URL",
-            "KUMA_PUSH_URL",
             "FIRE_EXPOSURE_BIND_ADDR",
         )
     }
+
+
+def test_env_tpl_does_not_name_the_retired_heartbeat_variable() -> None:
+    assert RETIRED_HEARTBEAT_VARIABLE not in ENV_TPL.read_text(encoding="utf-8")
+
+
+def test_compose_does_not_name_the_retired_heartbeat_variable() -> None:
+    assert RETIRED_HEARTBEAT_VARIABLE not in COMPOSE.read_text(encoding="utf-8")
+
+
+def test_env_tpl_has_exactly_four_op_references() -> None:
+    assert ENV_TPL.read_text(encoding="utf-8").count("op://") == 4
 
 
 # ------------------------------------------------- docker compose config

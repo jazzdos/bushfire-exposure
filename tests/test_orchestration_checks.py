@@ -1,4 +1,4 @@
-"""Tests for the freshness check, the failure alert and the Kuma heartbeat."""
+"""Tests for the freshness check and the failure alert."""
 
 import json
 import logging
@@ -24,7 +24,6 @@ bare = test_orchestration.bare
 orch = test_orchestration.orch
 
 WEBHOOK = "https://hooks.example/test-webhook"
-KUMA = "https://kuma.example/push/test"
 ORCHESTRATION = Path(__file__).resolve().parents[1] / "src/fire_exposure/orchestration"
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 
@@ -68,11 +67,6 @@ def boom_asset() -> None:
     raise RuntimeError("stub failure")
 
 
-@dg.asset(partitions_def=definitions.DAILY)
-def fine_asset() -> None:
-    return None
-
-
 def _run(
     asset: dg.AssetsDefinition, tags: dict[str, str] | None = None
 ) -> tuple[dg.DagsterInstance, dg.ExecuteInProcessResult]:
@@ -104,7 +98,7 @@ def _context(
         dagster_instance=instance,
         dagster_run=result.dagster_run,
         resources={
-            "alerts": Alerts(webhook_url=WEBHOOK, kuma_push_url=KUMA),
+            "alerts": Alerts(webhook_url=WEBHOOK),
             "opener": opener,
         },
     )
@@ -114,13 +108,6 @@ def _failure_context(opener: Any) -> dg.RunFailureSensorContext:
     instance, result = _run(boom_asset)
     context = _context(instance, result, dg.DagsterEventType.RUN_FAILURE, opener)
     return context.for_run_failure()
-
-
-def _success_context(
-    opener: Any, tags: dict[str, str] | None = None
-) -> dg.RunStatusSensorContext:
-    instance, result = _run(fine_asset, tags)
-    return _context(instance, result, dg.DagsterEventType.RUN_SUCCESS, opener)
 
 
 def _insert_hotspot_at(conn: Any, acquired_at: datetime) -> None:
@@ -159,7 +146,6 @@ def test_freshness_fails_on_empty_table(db_dsn: str) -> None:
 def test_failure_sensor_posts_once_with_job_partition_and_step() -> None:
     opener = FakeOpener()
     alerts.run_failure_alert(_failure_context(opener))
-    assert opener.to(KUMA) == []
     posts = opener.to(WEBHOOK)
     assert len(posts) == 1
     method, _, body = posts[0]
@@ -172,27 +158,6 @@ def test_failure_sensor_posts_once_with_job_partition_and_step() -> None:
     assert "stub failure" not in text
 
 
-def test_heartbeat_pings_kuma_for_the_daily_schedule() -> None:
-    opener = FakeOpener()
-    context = _success_context(opener, {"dagster/schedule_name": "daily_refresh"})
-    alerts.kuma_heartbeat(context)
-    assert opener.calls == [("GET", KUMA, None)]
-
-
-def test_heartbeat_ignores_runs_without_the_schedule_tag() -> None:
-    opener = FakeOpener()
-    alerts.kuma_heartbeat(_success_context(opener))
-    assert opener.calls == []
-
-
-def test_heartbeat_ignores_a_failed_run() -> None:
-    opener = FakeOpener()
-    instance, result = _run(boom_asset, {"dagster/schedule_name": "daily_refresh"})
-    context = _context(instance, result, dg.DagsterEventType.RUN_FAILURE, opener)
-    alerts.kuma_heartbeat(context)
-    assert opener.calls == []
-
-
 def test_sensor_errors_are_scrubbed(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger="fire_exposure")
     with pytest.raises(dg.Failure) as info:
@@ -201,35 +166,13 @@ def test_sensor_errors_are_scrubbed(caplog: pytest.LogCaptureFixture) -> None:
     assert WEBHOOK not in description
     assert "***" in description
     assert WEBHOOK not in caplog.text
-    assert KUMA not in caplog.text
-
-
-def test_kuma_errors_are_scrubbed(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.DEBUG, logger="fire_exposure")
-    context = _success_context(
-        LeakyOpener(), {"dagster/schedule_name": "daily_refresh"}
-    )
-    with pytest.raises(dg.Failure) as info:
-        alerts.kuma_heartbeat(context)
-    description = info.value.description or ""
-    assert KUMA not in description
-    assert "***" in description
-    assert KUMA not in caplog.text
 
 
 def test_malformed_urls_are_scrubbed_from_request_construction() -> None:
     bad_hook = "hooks.example/no-scheme-secret"
-    bad_kuma = "kuma.example/no-scheme-secret"
     with pytest.raises(dg.Failure) as hook_info:
         alerts.post_discord(FakeOpener(), bad_hook, "text")
     assert bad_hook not in (hook_info.value.description or "")
-    with pytest.raises(dg.Failure) as kuma_info:
-        alerts.ping_kuma(FakeOpener(), bad_kuma)
-    assert bad_kuma not in (kuma_info.value.description or "")
-
-
-def test_daily_schedule_name_matches_the_schedule() -> None:
-    assert alerts.DAILY_SCHEDULE == definitions.daily_refresh.name
 
 
 def test_alert_urls_are_env_vars() -> None:
@@ -237,13 +180,11 @@ def test_alert_urls_are_env_vars() -> None:
     assert isinstance(resource, Alerts)
     assert isinstance(resource.webhook_url, dg.EnvVar)
     assert resource.webhook_url.env_var_name == "DISCORD_WEBHOOK_URL"
-    assert isinstance(resource.kuma_push_url, dg.EnvVar)
-    assert resource.kuma_push_url.env_var_name == "KUMA_PUSH_URL"
 
 
 def test_sensors_are_registered_and_stopped() -> None:
     sensors = {s.name: s for s in definitions.defs.sensors or []}
-    assert set(sensors) == {"run_failure_alert", "kuma_heartbeat"}
+    assert set(sensors) == {"run_failure_alert"}
     for sensor in sensors.values():
         assert sensor.default_status == dg.DefaultSensorStatus.STOPPED
 
@@ -394,28 +335,12 @@ def test_alert_urls_stay_out_of_runs_logs_and_captured_output(
 ) -> None:
     caplog.set_level(logging.DEBUG, logger="fire_exposure")
     hook = "https://hooks.example/" + uuid.uuid4().hex
-    kuma = "https://kuma.example/push/" + uuid.uuid4().hex
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", hook)
-    monkeypatch.setenv("KUMA_PUSH_URL", kuma)
     tags = {"dagster/schedule_name": "daily_refresh"}
     instance = dg.DagsterInstance.ephemeral()
 
     good = _chain(orch, instance, tags)
     assert good.success
-    ping_opener = FakeOpener()
-    success_event = next(
-        e for e in good.all_events if e.event_type == dg.DagsterEventType.RUN_SUCCESS
-    )
-    alerts.kuma_heartbeat(
-        dg.build_run_status_sensor_context(
-            sensor_name="kuma_heartbeat",
-            dagster_event=success_event,
-            dagster_instance=instance,
-            dagster_run=good.dagster_run,
-            resources={**definitions.RESOURCES, "opener": ping_opener},
-        )
-    )
-    assert ping_opener.calls == [("GET", kuma, None)]
 
     _make_bad_geometry_table(orch.dsn)
     bad_instance = dg.DagsterInstance.ephemeral()
@@ -445,4 +370,3 @@ def test_alert_urls_stay_out_of_runs_logs_and_captured_output(
         texts.append(dg.serialize_value(inst.get_run_by_id(run.run_id)))
     for text in texts:
         assert hook not in text
-        assert kuma not in text

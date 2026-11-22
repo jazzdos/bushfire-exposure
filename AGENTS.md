@@ -12,7 +12,7 @@ figures. The spec is `docs/plans/2026-11-20-bushfire-exposure-design.md`.
 - M1 (not started): FIRMS fetch to `core.hotspot` with sensor-day slice replacement, CLI only.
 - M2 (not started): ABS mesh blocks, Postal Areas and dwellings; OSM buildings with byte estimate and `--yes`.
 - M3 (not started): exposure mart, history and checks; `EXPLAIN ANALYZE` write-up.
-- M4 (not started): Dagster and deployment on luminosity, schedules, alerts, Kuma, `pg_dump`.
+- M4 (not started): Dagster and deployment on luminosity, schedules, alerts, `pg_dump`.
 - M5 (not started): backfill of the 2020-21 season; static heat-source mask.
 - M6 (not started): S3 and CloudFront Terraform, MapLibre page, weekly DEA check.
 - M7 (not started): going public, with gitleaks history scan and README diagram.
@@ -51,4 +51,4 @@ Full text in `docs/decisions/`.
 - The FIRMS MAP_KEY never appears in logs, files or commit text.
 - Changes to `~/Documents/standards` are never committed by a worker. The story writes a `git format-patch` file to `docs/handoffs/` and Jarrod applies it at merge.
 - Downloads over 500 MB run on luminosity after a byte estimate. Never interrupt jobs on susanna.
-- Human steps H1 to H7 are not stories: repo creation, MAP_KEY and 1Password items, Kuma monitor, terraform apply, merge after walkthrough, flip public, luminosity data dirs.
+- Human steps H1 to H7 (H3 retired 2026-11-22) are not stories: repo creation, MAP_KEY and 1Password items, terraform apply, merge after walkthrough, flip public, luminosity data dirs.

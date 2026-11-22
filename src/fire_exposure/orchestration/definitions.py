@@ -345,10 +345,7 @@ osm_monthly = dg.ScheduleDefinition(
 RESOURCES: dict[str, Any] = {
     "database": Database(dsn=dg.EnvVar("FIRE_EXPOSURE_DSN")),
     "firms_key": FirmsKey(map_key=dg.EnvVar("FIRMS_MAP_KEY")),
-    "alerts": Alerts(
-        webhook_url=dg.EnvVar("DISCORD_WEBHOOK_URL"),
-        kuma_push_url=dg.EnvVar("KUMA_PUSH_URL"),
-    ),
+    "alerts": Alerts(webhook_url=dg.EnvVar("DISCORD_WEBHOOK_URL")),
     "paths": DataPaths(),
     "opener": dg.ResourceDefinition.none_resource(
         description="None selects the real urllib opener, as the CLI does."
@@ -360,6 +357,6 @@ defs = dg.Definitions(
     asset_checks=[*ALL_CHECKS, *SP_CHECKS],
     jobs=[daily_job, osm_job, sp_catchup_job, verify_dea_job],
     schedules=[daily_refresh, osm_monthly, sp_catchup, verify_dea_weekly],
-    sensors=[alerts.run_failure_alert, alerts.kuma_heartbeat],
+    sensors=[alerts.run_failure_alert],
     resources=RESOURCES,
 )
