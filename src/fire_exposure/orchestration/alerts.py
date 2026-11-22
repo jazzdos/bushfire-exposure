@@ -1,7 +1,7 @@
-"""Run sensors: a Discord alert for any failed run and a Kuma heartbeat.
+"""Run sensor: a Discord alert for any failed run.
 
-Both URLs are secrets. Every request runs under `steps.failures_scrubbed` and
-a `SecretFilter` on this module's logger, and only fixed text is logged.
+The webhook URL is a secret. Every request runs under `steps.failures_scrubbed`
+and a `SecretFilter` on this module's logger, and only fixed text is logged.
 """
 
 import contextlib
@@ -16,7 +16,6 @@ from fire_exposure.http import SecretFilter
 from fire_exposure.orchestration import steps
 from fire_exposure.orchestration.resources import Alerts, Opener
 
-DAILY_SCHEDULE = "daily_refresh"
 USER_AGENT = "fire-exposure-alerts"
 TIMEOUT_SECONDS = 10
 MESSAGE_LIMIT = 1900
@@ -57,16 +56,6 @@ def post_discord(
         _send(opener, request)
 
 
-def ping_kuma(
-    opener: Opener | None, url: str, *, secrets: list[str] | None = None
-) -> None:
-    """GET the Kuma push URL as given; any failure becomes a masked Failure."""
-    secrets = [url] if secrets is None else secrets
-    with steps.failures_scrubbed(secrets), _masked(secrets):
-        request = urllib.request.Request(url, method="GET")
-        _send(opener, request)
-
-
 def failure_message(context: dg.RunFailureSensorContext) -> str:
     """Name the job, partition, failed steps and run id, without error text."""
     run = context.dagster_run
@@ -99,20 +88,3 @@ def run_failure_alert(
     )
     with _masked(alerts.secrets()):
         logger.info("posted failure alert for job %s", context.dagster_run.job_name)
-
-
-@dg.run_status_sensor(run_status=dg.DagsterRunStatus.SUCCESS)
-def kuma_heartbeat(
-    context: dg.RunStatusSensorContext,
-    alerts: Alerts,
-    opener: dg.ResourceParam[Opener | None],
-) -> None:
-    """Ping Kuma after a successful run of the daily schedule, and only then."""
-    run = context.dagster_run
-    if run.tags.get("dagster/schedule_name") != DAILY_SCHEDULE:
-        return
-    if run.status != dg.DagsterRunStatus.SUCCESS:
-        return
-    ping_kuma(opener, alerts.kuma_push_url, secrets=alerts.secrets())
-    with _masked(alerts.secrets()):
-        logger.info("pinged heartbeat for job %s", run.job_name)

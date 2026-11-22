@@ -373,7 +373,6 @@ bare = test_orchestration.bare
 def alert_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """The alert resource reads these at resolution time, though no test sends."""
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://hooks.example/unused")
-    monkeypatch.setenv("KUMA_PUSH_URL", "https://kuma.example/unused")
 
 
 class AvailabilityOnly:

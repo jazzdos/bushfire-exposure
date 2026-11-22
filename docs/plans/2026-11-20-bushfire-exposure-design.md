@@ -161,7 +161,7 @@ For the last 7 days, FIRMS VIIRS detections are matched to DEA detections from t
 ### Alerting and logs
 
 - A Dagster run-failure sensor posts to Discord; the systemd unit's `OnFailure=` does the same.
-- Each successful daily run sends an Uptime Kuma push heartbeat with a 36-hour threshold (accu-tracker pattern).
+- Each successful daily run sends an Uptime Kuma push heartbeat with a 36-hour threshold (accu-tracker pattern). Dropped on 2026-11-22: Kuma is not used for fire-exposure, so no heartbeat is sent (story st-d6af removes the code); the Discord failure alerts remain. The freshness check remains but runs only inside a daily run and is non-blocking, so it is visible only in the Dagster UI: no alert fires when no run starts or the data goes stale. A follow-up story could add a sensor on freshness failures or a systemd-timer freshness probe that posts to Discord.
 - A freshness check covers the age of the newest hotspot.
 - Logs go to `~/logs/fire-exposure/`, rotated, with the MAP_KEY removed (dataplatform `core/http.py` pattern).
 
@@ -171,7 +171,7 @@ FIRMS NRT rows cannot be fetched again once SP replaces them, so raw NRT files a
 
 ### Records
 
-`docs/ops-log.md` records changes on luminosity. The compose stack, units, Kuma monitor and S3 buckets each update `inventory/luminosity.md` and `inventory/projects.md` in the standards repo (STANDARDS section 11). Workers never commit to the standards repo: each story writes a `git format-patch` file to `docs/handoffs/`, with a CHANGELOG line for any STANDARDS.md change, and Jarrod applies it. The ops-log is public once the repo is, so it records counts and results, never addresses or listings.
+`docs/ops-log.md` records changes on luminosity. The compose stack, units and S3 buckets each update `inventory/luminosity.md` and `inventory/projects.md` in the standards repo (STANDARDS section 11). Workers never commit to the standards repo: each story writes a `git format-patch` file to `docs/handoffs/`, with a CHANGELOG line for any STANDARDS.md change, and Jarrod applies it. The ops-log is public once the repo is, so it records counts and results, never addresses or listings.
 
 ## 8. Testing and toolchain
 
@@ -208,7 +208,7 @@ Each story ends with a walkthrough; key points go in `docs/walkthroughs/`.
 | M1 | FIRMS fetch to `core.hotspot` with sensor-day slice replacement, CLI only |
 | M2 | ABS mesh blocks, Postal Areas and dwellings; OSM buildings with a byte estimate and `--yes`, downloaded on luminosity |
 | M3 | Exposure mart, history and checks; `EXPLAIN ANALYZE` write-up |
-| M4 | Dagster and deployment on luminosity: compose, systemd, `op run`, schedules, alerts, Kuma, `pg_dump`, ops-log and inventory |
+| M4 | Dagster and deployment on luminosity: compose, systemd, `op run`, schedules, alerts, `pg_dump`, ops-log and inventory |
 | M5 | Backfill of the 2020-21 season; static heat-source mask from SP history |
 | M6 | S3 and CloudFront Terraform; MapLibre page with attribution; weekly DEA check |
 | M7 | Going public: gitleaks history scan, README with diagram and screenshots, visibility flip on Jarrod's ask |
@@ -258,7 +258,7 @@ Sources: [Running Airflow in Docker 3.1.2](https://airflow.apache.org/docs/apach
 ## 13. Open items for M0
 
 - Add the `fire-exposure` codename row (STANDARDS section 4) and the `inventory/projects.md` row in one standards-repo commit, edited on lux.
-- Create 1Password items in the `luminosity` vault: FIRMS MAP_KEY, PostGIS password, Discord webhook, Kuma push URL, S3 uploader credential.
+- Create 1Password items in the `luminosity` vault: FIRMS MAP_KEY, PostGIS password, Discord webhook, Kuma push URL, S3 uploader credential. Kuma push URL dropped on 2026-11-22: Kuma is not used, so that item is not needed (the vault field exists but is empty until a release without it in .env.tpl ships).
 - Create the `jazzdos/bushfire-exposure` GitHub remote (private until M7).
 - Story board chosen: stories:setup ran on 2026-11-20 (merge `local`, gates `test` and `lint`), then stories:plan.
 

@@ -1,7 +1,7 @@
 """Dagster resources: the database, keys, alert URLs, data paths and the opener.
 
-The secret fields (`Database.dsn`, `FirmsKey.map_key`, `Alerts.webhook_url`
-and `Alerts.kuma_push_url`) are supplied as `dg.EnvVar`, so their values
+The secret fields (`Database.dsn`, `FirmsKey.map_key` and
+`Alerts.webhook_url`) are supplied as `dg.EnvVar`, so their values
 never enter run config, which the login-less webserver shows.
 The opener is a plain callable resource that tests replace; production
 leaves it as None so the library uses real urllib.
@@ -37,14 +37,13 @@ class FirmsKey(dg.ConfigurableResource["FirmsKey"]):
 
 
 class Alerts(dg.ConfigurableResource["Alerts"]):
-    """Alert endpoints; supply both URLs as `dg.EnvVar` (see the module docstring)."""
+    """Alert endpoint; supply `webhook_url` as `dg.EnvVar` (see module docstring)."""
 
     webhook_url: str
-    kuma_push_url: str
 
     def secrets(self) -> list[str]:
-        """The non-empty URLs, for masking in errors and logs."""
-        return [url for url in (self.webhook_url, self.kuma_push_url) if url]
+        """The webhook URL when non-empty, for masking in errors and logs."""
+        return [self.webhook_url] if self.webhook_url else []
 
 
 class DataPaths(dg.ConfigurableResource["DataPaths"]):
