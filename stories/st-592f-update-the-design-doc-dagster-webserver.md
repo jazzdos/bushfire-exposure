@@ -9,6 +9,7 @@ touches: [docs/plans/2026-11-20-bushfire-exposure-design.md, docs/walkthroughs/2
 exclusive: false
 created: 2026-11-22
 updated: 2026-11-22
+parked_complexity: routine
 ---
 
 ## Description
@@ -30,3 +31,5 @@ At the st-66d1 first deploy (2026-11-22) the fire-exposure vault item's FIRE_EXP
 ## Implementation Notes
 
 ## Questions
+
+- 2026-11-22T03:29:36.484Z: Does the Dagster webserver keep binding luminosity's tailnet IPv4 (the FIRE_EXPOSURE_BIND_ADDR value set at H2 on 2026-11-22)? Trade-off: the tailnet bind fails at boot until tailscaled is up (Restart=on-failure retries every 30 s), and luminosity.local cannot reach the UI while Tailscale is down; the LAN bind (st-20e4's choice) has neither problem but is reachable from the whole LAN. Answer 'keep tailnet' and a worker updates the design doc and walkthrough 24a, or 'switch to LAN' and you change the vault item and this story closes.

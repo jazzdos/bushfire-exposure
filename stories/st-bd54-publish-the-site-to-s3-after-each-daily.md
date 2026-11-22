@@ -8,7 +8,8 @@ depends_on: [st-66d1, st-df13, st-59bd]
 touches: [src/fire_exposure/publish/**, src/fire_exposure/orchestration/**, src/fire_exposure/s3.py, deploy/compose.yaml, .env.tpl, pyproject.toml, uv.lock, docs/ops-log.md, docs/handoffs/2026-11-standards-inventory-site.patch, tests/test_publish_upload.py, docs/walkthroughs/33-publish-s3.md]
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-22
+parked_complexity: routine
 ---
 ## Description
 
@@ -34,3 +35,5 @@ Needs human step H4.
 ## Implementation Notes
 
 ## Questions
+
+- 2026-11-22T03:30:07.913Z: Has human step H4 been run (terraform apply in infra/bootstrap then infra, per walkthrough 32's H4 handoff, with the site uploader key stored in the luminosity 1Password vault)? The story's first and fourth acceptance criteria need the live CloudFront distribution and bucket, and worker sessions hold no AWS credentials. Reply with the distribution domain and the vault item and field names for the uploader key once H4 is done, and a worker can take it.

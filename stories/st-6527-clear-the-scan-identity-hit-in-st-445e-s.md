@@ -25,6 +25,8 @@ scripts/scan-identity on main prints one line: stories/st-445e-build-the-code-im
 
 ## Implementation Notes
 
+- 2026-11-22T03:28:52.279Z: This story's own Description and Questions quote the container home-dir path, so scan-identity now also flags lines 17 and 30 of this file (four hits). The CLI cannot rewrite a description or a question, so whichever fix is chosen must cover this file as well as st-445e's note. Option (a) means hand-editing both files on main.
+
 ## Questions
 
 - 2026-11-22T02:24:31.577Z: The scan hit is in a done story's board note, which the CLI cannot rewrite. Which fix: (a) you hand-edit the st-445e note on main, (b) add a narrow scan allowlist entry for container paths like /home/app, or (c) make scan-identity skip stories/?
