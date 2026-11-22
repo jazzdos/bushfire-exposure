@@ -3,6 +3,7 @@
 import email.message
 import hashlib
 import io
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -179,8 +180,8 @@ def test_sources_register_rows() -> None:
         assert row.url.strip("`") == d.url
         assert row.licence == "CC BY 4.0"
         assert row.attribution
-        assert row.retrieved == ""
-        assert row.sha256 == ""
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", row.retrieved)
+        assert re.fullmatch(r"[0-9a-f]{64}", row.sha256)
     firms = [row for row in rows if "FIRMS" in row.dataset]
     assert len(firms) == 2
 

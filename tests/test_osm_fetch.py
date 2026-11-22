@@ -4,6 +4,7 @@ import datetime
 import email.message
 import hashlib
 import io
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -93,6 +94,8 @@ def test_sources_row() -> None:
     assert len(rows) == 1
     assert rows[0].licence == "ODbL"
     assert rows[0].attribution == "© OpenStreetMap contributors"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", rows[0].retrieved)
+    assert re.fullmatch(r"[0-9a-f]{64} \(filtered [0-9a-f]{64}\)", rows[0].sha256)
 
 
 @pytest.mark.db
