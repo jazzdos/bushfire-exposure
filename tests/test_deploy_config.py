@@ -106,7 +106,7 @@ def test_dagster_service_uses_the_release_image(name: str) -> None:
     ("name", "mem_limit", "cpus"),
     [
         ("postgis", "2g", 1.0),
-        ("code", "4g", 1.5),
+        ("code", "6g", 1.5),
         ("dagster-webserver", "512m", 0.5),
         ("dagster-daemon", "512m", 0.5),
     ],
