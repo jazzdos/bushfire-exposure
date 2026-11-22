@@ -56,4 +56,6 @@ Found in st-83f8 (2026-11-22, backfill on luminosity). The exposure step for 202
 
 ## Implementation Notes
 
+- 2026-11-22T13:07:50.304Z: Shipped 2026-11-22: deploy/ship.sh --dry-run then deploy/ship.sh b9c5c244c065314bdd42fb93c29a5648431d917d ran 13:06:15Z to 13:06:39Z and exited 0 (no migrations to apply). Afterwards the current release and FIRE_EXPOSURE_GIT_SHA in the code container matched b9c5c24, fire-exposure.service was active, the 4 fire-exposure containers were up with postgis and code healthy, the host ran 29 containers as before, meta.schema_migrations held 12 rows, ref.building_current was 388631, mart.exposure_daily covered 5 dates, the code container kept HostConfig.Memory 6442450944 with OOMKilled false, and fire_exposure.load.hotspots in the container has analyze_hotspots. daily_refresh and run_failure_alert are still RUNNING; the other 3 schedules are STOPPED as before. No run was in flight at ship time. The ops-log line saying the fix is not yet shipped predates this ship.
+
 ## Questions

@@ -4,12 +4,12 @@ title: Compare EXISTS and dissolved-buffer exposure queries
 type: spike
 epic: st-bbd0
 priority: P2
-depends_on: [st-83f8]
+depends_on: [st-83f8, st-38b3]
 touches: [docs/research/**, docs/walkthroughs/20-query-plans.md]
 exclusive: false
 gates: [test, lint]
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-22
 ---
 ## Description
 
@@ -27,5 +27,7 @@ Pick a loaded date with at least 200 WA hotspots. Run `EXPLAIN (ANALYZE, BUFFERS
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-11-22T16:46:32.975Z: Scope change from st-38b3 (2026-11-23). The production exposure form is no longer the S16 EXISTS semi-join. st-38b3 replaced it with MATERIALIZED passing_set and nearby CTEs: each passing hotspot and radius probes the building partition GiST index, and exposed counts DISTINCT (radius, building) over those matches. Where this story says 'the S16 form (EXISTS with ST_DWithin)', read 'the production form in exposure_daily.sql at the time of the comparison (DISTINCT over building-GiST matches, st-38b3)'. Benchmark that against the dissolved-buffer form; the third AC's 'S16 form' means the same production form. The design doc (Exposure definition, last bullet) was updated to match. The title and the S20 row in docs/plans/2026-11-20-story-refs.md keep the old wording because the CLI cannot retitle a story. Timing reference from st-38b3 on luminosity, EXPLAIN (ANALYZE) of the new form: 2021-02-02 (518 passing) median 10.94 s; 2026-11-17 (4357 passing) 5.44 s.
 
 ## Questions
