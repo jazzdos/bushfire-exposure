@@ -35,6 +35,14 @@ COUNTS_COLUMNS: Final = (
     "State",
 )
 
+# Exact (upper case) MB_CATEGORY_NAME_2021 values read from the real 2021
+# 'Mesh Block Counts, 2021.xlsx'. ABS leaves AREA_ALBERS_SQKM blank on these
+# non-spatial mesh blocks, and Dwelling blank on NOUSUALRESIDENCE only.
+NON_SPATIAL_CATEGORIES: Final = frozenset(
+    {"SHIPPING", "MIGRATORY", "OFFSHORE", "NOUSUALRESIDENCE"}
+)
+NO_DWELLING_CATEGORY: Final = "NOUSUALRESIDENCE"
+
 _TABLE_SHEET_PATTERN: Final = re.compile(r"^Table \d+(\.\d+)?$", re.IGNORECASE)
 _MB_CODE_PATTERN: Final = re.compile(r"^[0-9A-Za-z]{11}$")
 _POSTAL_AREA_WIDTH: Final = 4
@@ -51,14 +59,16 @@ class MbCount:
     Args:
         mb_code_2021: Eleven character Mesh Block code, kept as text.
         mb_category: Mesh Block category name, such as ``Residential``.
-        area_albers_sqkm: Area in square kilometres (Albers equal area).
+        area_albers_sqkm: Area in square kilometres (Albers equal area), or
+            None where ABS leaves the area blank for a non-spatial category
+            (SHIPPING, MIGRATORY, OFFSHORE, NOUSUALRESIDENCE).
         dwellings: Dwelling count, randomly adjusted by ABS.
         persons: Usual resident count, randomly adjusted by ABS.
     """
 
     mb_code_2021: str
     mb_category: str
-    area_albers_sqkm: float
+    area_albers_sqkm: float | None
     dwellings: int
     persons: int
 
@@ -141,6 +151,10 @@ def _require_block_ended(
             )
 
 
+def _is_blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _number(value: Any, column: str, sheet_name: str, row_number: int) -> float:
     where = f"column {column}, sheet {sheet_name!r}, row {row_number}"
     if value is None or isinstance(value, bool):
@@ -165,6 +179,12 @@ def read_mb_counts(path: Path | str, state_code: str) -> list[MbCount]:
     block ends at the first blank or non-Mesh-Block-code row. A later valid
     code after that end, or a header with no data rows, raises.
 
+    ABS leaves AREA_ALBERS_SQKM blank on the non-spatial categories SHIPPING,
+    MIGRATORY, OFFSHORE and NOUSUALRESIDENCE; that gives an area of None, and
+    a blank area on any other category raises. A blank Dwelling is accepted
+    only on NOUSUALRESIDENCE and is stored as 0. Person is required on every
+    row.
+
     Args:
         path: Counts workbook.
         state_code: State code as ABS prints it, such as ``"5"``.
@@ -175,7 +195,8 @@ def read_mb_counts(path: Path | str, state_code: str) -> list[MbCount]:
     Raises:
         AbsLayoutError: No Table sheet, a missing header or column, a sheet
             with no data rows, a Mesh Block code after the data block ended,
-            a kept row with a non-numeric count, or a code repeated.
+            a kept row with a non-numeric count (including a blank area or
+            Dwelling outside the categories above), or a code repeated.
     """
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
@@ -217,22 +238,24 @@ def _read_counts_sheet(
                 f"mesh block {code} appears more than once (sheet {name!r}, "
                 f"row {row_number})"
             )
+        category = _text(_cell(row, columns["MB_CATEGORY_NAME_2021"]))
+        area_cell = _cell(row, columns["AREA_ALBERS_SQKM"])
+        area = (
+            None
+            if category in NON_SPATIAL_CATEGORIES and _is_blank(area_cell)
+            else _number(area_cell, "AREA_ALBERS_SQKM", name, row_number)
+        )
+        dwelling_cell = _cell(row, columns["Dwelling"])
+        dwelling = (
+            0.0
+            if category == NO_DWELLING_CATEGORY and _is_blank(dwelling_cell)
+            else _number(dwelling_cell, "Dwelling", name, row_number)
+        )
         counts[code] = MbCount(
             mb_code_2021=code,
-            mb_category=_text(_cell(row, columns["MB_CATEGORY_NAME_2021"])),
-            area_albers_sqkm=_number(
-                _cell(row, columns["AREA_ALBERS_SQKM"]),
-                "AREA_ALBERS_SQKM",
-                name,
-                row_number,
-            ),
-            dwellings=int(
-                round(
-                    _number(
-                        _cell(row, columns["Dwelling"]), "Dwelling", name, row_number
-                    )
-                )
-            ),
+            mb_category=category,
+            area_albers_sqkm=area,
+            dwellings=int(round(dwelling)),
             persons=int(
                 round(
                     _number(_cell(row, columns["Person"]), "Person", name, row_number)
