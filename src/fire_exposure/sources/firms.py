@@ -427,6 +427,27 @@ class FirmsBody:
     transactions: int
 
 
+def _check_last_row_whole(safe_url: str, lines: list[str]) -> None:
+    """Raise FirmsTruncatedError when an unterminated body's last row is cut.
+
+    The live area endpoint sends no trailing newline, so a complete body and one
+    cut inside its last row both lack one. The last row is whole when it has the
+    header's field count and a non-empty last field.
+    """
+    header = next(csv.reader([lines[0]]))
+    last = next(csv.reader([lines[-1]]))
+    if len(last) != len(header):
+        reason = f"{len(last)} fields, header has {len(header)}"
+    elif not last[-1]:
+        reason = "last field is empty"
+    else:
+        return
+    raise FirmsTruncatedError(
+        f"GET {safe_url}: body has no trailing newline and its last row is "
+        f"incomplete ({reason})"
+    )
+
+
 def fetch_source_day(
     key: str,
     source: str,
@@ -438,7 +459,8 @@ def fetch_source_day(
 ) -> FirmsBody:
     """Fetch one UTC day of one FIRMS source and check the CSV is whole.
 
-    An opener of None means the real urlopen.
+    An opener of None means the real urlopen. A body without a trailing newline
+    is accepted when its last row is whole (the live endpoint sends none).
 
     Raises:
         FirmsAuthError, FirmsRequestError, FirmsRateLimited: FIRMS rejected the
@@ -461,9 +483,7 @@ def fetch_source_day(
     )
     lines = text.splitlines()
     if not text.endswith("\n"):
-        raise FirmsTruncatedError(
-            f"GET {safe_url}: body does not end with a newline ({len(text)} chars)"
-        )
+        _check_last_row_whole(safe_url, lines)
     rows = parse_hotspots(source, text)
     if len(rows) != len(lines) - 1:
         raise FirmsTruncatedError(

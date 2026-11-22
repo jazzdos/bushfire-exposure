@@ -55,3 +55,4 @@ Error-body and metadata fixtures:
   (LANCE/EOSDIS)".
 - Each fixture is a single UTC date so later stories can serve it as one
   partition body.
+- Live area-API bodies have no trailing newline, so the tests strip it from these fixtures to cover that case.

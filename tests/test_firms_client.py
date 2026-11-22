@@ -730,16 +730,35 @@ def test_fetch_day_blank_line_inside_body_is_truncation() -> None:
         fetch_nrt(opener)
 
 
-def test_fetch_day_no_trailing_newline_is_truncation() -> None:
-    opener = FakeOpener([NRT_BYTES.rstrip(b"\n")])
-    with pytest.raises(FirmsTruncatedError):
-        fetch_nrt(opener)
+def test_fetch_day_no_trailing_newline_complete_last_row_is_accepted() -> None:
+    body = NRT_BYTES.rstrip(b"\n")
+    result = fetch_nrt(FakeOpener([body]))
+    assert result.body == body
+    rows = parse_hotspots("VIIRS_NOAA20_NRT", result.body.decode("utf-8"))
+    assert rows == parse_hotspots("VIIRS_NOAA20_NRT", NRT_BYTES.decode("utf-8"))
+    assert len(rows) == 20
+
+
+def test_fetch_day_no_trailing_newline_last_field_removed_is_truncation() -> None:
+    text = NRT_BYTES.decode("utf-8").rstrip("\n")
+    assert text.endswith(",N")
+    damaged = text[: -len("N")].encode("utf-8")
+    assert damaged.endswith(b",")
+    with pytest.raises(FirmsTruncatedError, match="last row"):
+        fetch_nrt(FakeOpener([damaged]))
 
 
 def test_fetch_day_header_only_body_is_accepted() -> None:
     header = NRT_BYTES.decode("utf-8").splitlines()[0] + "\n"
     opener = FakeOpener([header.encode("utf-8")])
     result = fetch_nrt(opener)
+    assert result.body == header.encode("utf-8")
+    assert parse_hotspots("VIIRS_NOAA20_NRT", header) == []
+
+
+def test_fetch_day_header_only_no_trailing_newline_is_accepted() -> None:
+    header = NRT_BYTES.decode("utf-8").splitlines()[0]
+    result = fetch_nrt(FakeOpener([header.encode("utf-8")]))
     assert result.body == header.encode("utf-8")
     assert parse_hotspots("VIIRS_NOAA20_NRT", header) == []
 

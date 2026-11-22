@@ -328,3 +328,10 @@ def test_required_columns() -> None:
     assert "type" not in modis_nrt
     assert "bright_t31" in modis_nrt and "brightness" in modis_nrt
     assert "bright_ti4" not in modis_nrt
+
+
+def test_parse_without_trailing_newline_matches_with_it() -> None:
+    text = read(NRT)
+    assert text.endswith("\n")
+    stripped = text.rstrip("\n")
+    assert parse_hotspots(SOURCES[NRT], stripped) == parse_hotspots(SOURCES[NRT], text)
