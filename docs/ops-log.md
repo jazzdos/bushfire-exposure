@@ -332,3 +332,106 @@ Execution Time: 5438.722 ms
 
   Neither new plan has a Seq Scan on building_v1 or an st_dwithin Join Filter. The `st_dwithin` condition appears only as a Filter on the bitmap heap scan of the building partition, after the index condition.
 - **Deployment.** The fix takes effect when main is next shipped with `deploy/ship.sh`; it has not been shipped at the time of writing.
+
+## 2026-11-22 Backfill of the 2020-21 WA season from FIRMS SP
+
+Story st-a4a6 loaded the 365 daily partitions from 2020-07-01 to 2021-06-30 from FIRMS SP in two attempts. Attempt 2 was stopped after 15 dates because the exposure step was too slow. Attempt 3 ran after st-5424 and st-38b3 were shipped: 365 of 365 runs succeeded in 16619 s (4 h 37 min), with no retries and no blocking check failure.
+
+- **Attempt 2 (stopped).**
+  - Timing backfill jfqimhwv (2021-02-02, launched 13:43:14Z): run 274 s, fetch 6 s, load 2 s, exposure 229 s. SP slices MODIS 31, VIIRS_NOAA20 203 and VIIRS_SNPP 299 rows, 533 hotspots, no NOAA-21 slice. `core.hotspot` last_analyze was 13:43:39Z, after the slice commit.
+  - Main backfill bxptqylm (launched 13:51:01Z, 365 runs with `dagster/priority` -1): at 15:15Z 13 partitions had succeeded and 0 had failed when its 350 QUEUED runs were cancelled with SAFE_TERMINATE (TerminateRunSuccess 350). The 2 started runs finished. It drained at 15:40:51Z with 15 succeeded (2020-07-01 to 2020-07-15), 350 cancelled and 0 active.
+  - Exposure steps took 516 to 1514 s (2020-07-15 slowest) at 2 concurrent runs. The realistic total was 35 to 90 h, over the 24 h stop rule. The poll projection of about 11000 s was wrong because a negative slope was clamped.
+  - Cause and fix: see "2026-11-22 Exposure transform probes the building index" (st-38b3).
+  - FIRMS use: mapkey_status before 0, peak 18 at 13:51:26Z, 874657 bytes over 15 dates. Memory peaks in MiB: postgis 455, code 943, webserver 130, daemon 225.
+- **Release.** Main 32287f6 was shipped to luminosity at about 17:29Z on 2026-11-22. Attempt 2 ran on b9c5c24, which already included st-5424, so this release added st-38b3. No migrations. Check backfill stmibsxt (2021-02-02, 17:33:54Z): SUCCESS, run 63 s, fetch 5 s, load 2 s, exposure 15 s. Afterwards the date had 1 history version and 33 rows in `mart.exposure_current`.
+- **Attempt 3 run.**
+  - Backfill cxwrczyr, range 2020-07-01 to 2021-06-30, `dagster/priority` -1, launched 17:53:33Z. Runs started 17:53:43Z and the last one ended 22:30:32Z. Wall duration from launch 16619 s.
+  - Backfill runs: SUCCESS 365. Latest run per partition in the range: SUCCESS 365.
+  - `meta.run`: 1095 rows succeeded on git sha 32287f6, one per step (fetch, load and exposure) for each of the 365 dates. All 365 dates record VIIRS_NOAA21 under `counts.unavailable`.
+  - Run time median 76 s, maximum 100 s. Exposure step median 3 s, maximum 17 s. Fetch step at most 16 s, load step at most 6 s. At the queue limit of 2 concurrent runs, 16619 s over 365 dates is 45.5 s per date.
+  - No run failed and none was retried.
+- **Per-month run and exposure times (seconds).**
+
+  | Month | Dates | Run median | Run max | Exposure median | Exposure max |
+  | --- | --- | --- | --- | --- | --- |
+  | 2020-07 | 31 | 82 | 97 | 4 | 12 |
+  | 2020-08 | 31 | 82 | 94 | 4 | 7 |
+  | 2020-09 | 30 | 83 | 92 | 4 | 14 |
+  | 2020-10 | 31 | 76 | 89 | 3 | 7 |
+  | 2020-11 | 30 | 75.5 | 96 | 3 | 14 |
+  | 2020-12 | 31 | 71 | 86 | 2 | 7 |
+  | 2021-01 | 31 | 69 | 84 | 2 | 6 |
+  | 2021-02 | 28 | 74 | 100 | 1.5 | 17 |
+  | 2021-03 | 31 | 71 | 88 | 2 | 9 |
+  | 2021-04 | 30 | 77.5 | 100 | 5 | 15 |
+  | 2021-05 | 31 | 76 | 92 | 5 | 16 |
+  | 2021-06 | 30 | 72 | 85 | 2 | 8 |
+
+- **Ten slowest dates by run time.** Hotspots are all sensors in `core.hotspot` for the date.
+
+  | Date | Run s | Exposure s | Hotspots |
+  | --- | --- | --- | --- |
+  | 2021-02-02 | 100 | 17 | 533 |
+  | 2021-04-27 | 100 | 15 | 3204 |
+  | 2020-07-15 | 97 | 7 | 3323 |
+  | 2020-11-07 | 96 | 14 | 1505 |
+  | 2021-04-18 | 95 | 6 | 4422 |
+  | 2020-08-26 | 94 | 5 | 430 |
+  | 2020-11-18 | 94 | 5 | 718 |
+  | 2021-04-06 | 94 | 5 | 1969 |
+  | 2020-07-16 | 93 | 6 | 2416 |
+  | 2020-09-14 | 92 | 14 | 322 |
+
+  2021-05-27 also ran 92 s (exposure 6 s, 3174 hotspots), tying 2020-09-14 for tenth place. The densest date is 2021-04-24 with 9048 hotspots. Run time does not follow hotspot count; the exposure step is a small part of each run now.
+- **2021-02-02 across the three runs.** Attempt 2 (jfqimhwv): run 274 s, exposure 229 s. Check run stmibsxt after the release: run 63 s, exposure 15 s. Attempt 3 at 2 concurrent runs: run 100 s, exposure 17 s.
+- **Routing.** Each date makes 3 SP calls, one per sensor. The WA bbox is one 60 degree tile, so VIIRS_SNPP_SP and VIIRS_NOAA20_SP cost 2 transactions each and MODIS_SP costs 1. `sensors_for` lists NOAA-21 because `areas.toml` gives it no first date, but `route()` returns None for it. FIRMS lists VIIRS_NOAA21_SP from 2023-03-01 and VIIRS_NOAA21_NRT from 2024-01-17. The step records NOAA-21 as unavailable in the `meta.run` counts and sends no request.
+- **Slice coverage (2020-07-01 to 2021-06-30).**
+
+  | Sensor | Product | Slices | Hotspots | First date | Last date |
+  | --- | --- | --- | --- | --- | --- |
+  | MODIS | SP | 365 | 30738 | 2020-07-01 | 2021-06-30 |
+  | VIIRS_NOAA20 | SP | 365 | 153844 | 2020-07-01 | 2021-06-30 |
+  | VIIRS_SNPP | SP | 365 | 152485 | 2020-07-01 | 2021-06-30 |
+
+  - VIIRS_NOAA21 slices 0 and hotspots 0 in the range. Dates with fewer than 3 SP sensors: 0. `core.hotspot` rows in the range: 337067 (the sum of the three sensors).
+  - `mart.exposure_computed` rows for the default profile: 365, all on building_version_id 1. `mart.exposure_history_version`: 1 version for each of 365 dates. `mart.exposure_daily` rows: 46519.
+- **Already-loaded dates.** The 16 dates loaded before attempt 3 (2020-07-01 to 2020-07-15 and 2021-02-02) were run again. Their slice sha, `loaded_at` and history lines are identical before and after (`comm -23` of the before and after listings is empty), so no new history version was added and the old and new exposure SQL agree on them.
+- **FIRMS cost.**
+
+  | Dataset | Calls | Bytes |
+  | --- | --- | --- |
+  | firms_modis_sp | 365 | 2488934 |
+  | firms_viirs_noaa20_sp | 365 | 12589399 |
+  | firms_viirs_snpp_sp | 365 | 12171108 |
+  | Total | 1095 | 27249441 |
+
+  - Transactions: 365 x 1 + 365 x 2 + 365 x 2 = 1825, with no retries.
+  - Availability GETs: none in the window. The one cached `data_availability` file is dated 2026-11-22 and was written at 07:20Z, before the launch, and the window ended before 2026-11-23.
+  - mapkey_status (limit 5000 per 10 minutes): 0 before, maximum 84 at 18:03:45Z (1.7 percent of the limit; 70 of the 283 one-minute samples read 84), 18 at about 22:42Z, after the re-materialization and while the checks ran.
+- **Containers.** Peak memory and CPU from 1038 `docker stats` samples about 17 s apart (17:52Z to 22:47Z), with the container limit:
+
+  | Container | Peak memory (MiB) | Limit (MiB) | 80 percent (MiB) | Peak CPU |
+  | --- | --- | --- | --- | --- |
+  | fire-exposure-postgis-1 | 589 | 2048 | 1638 | 106 percent |
+  | fire-exposure-code-1 | 1476 | 6144 | 4915 | 159 percent |
+  | fire-exposure-dagster-webserver-1 | 130 | 512 | 410 | 1 percent |
+  | fire-exposure-dagster-daemon-1 | 224 | 512 | 410 | 39 percent |
+
+  - None is over 80 percent of its limit. OOMKilled false and RestartCount 0 for all four, with the same StartedAt (17:29Z) as before the backfill.
+- **Daily tick and backup.** No `daily_refresh` run started inside the window: the next 02:17Z tick is after it. The nightly backup ran at 15:30:21Z to 15:30:25Z (Result=success, 2513724 bytes), before the launch, so none ran inside the window. The next one is at 15:30Z on 2026-11-23.
+- **Disk and database size.** `/mnt/data` 7.3T with 2.3T free (70 percent used). Database `exposure` 330 MB, `dagster` 103 MB, PostgreSQL data directory 582 MB.
+- **Wooroloo.** The point at longitude 116.31, latitude -31.80, transformed to EPSG:9473 and looked up with `ST_Covers` on `ref.postal_area`, lies in Postal Area 6558. `mart.exposure_current` at 1000 m for 2021-01-31 to 2021-02-06: 2021-02-01 19 buildings exposed and 7 hotspots; 2021-02-03 0 and 0; no other row in the range at that radius.
+- **Re-materialization.** Backfill vyzsybdz (launched 22:36:17Z) ran 2020-10-30, 2021-03-16 and 2021-04-18: 3 SUCCESS, runs of 91, 74 and 56 s. The history digest expression `_HISTORY_HASH_SQL` was evaluated over `mart.exposure_daily` before and after and compared in full. First 16 hex characters: 2020-10-30 8d80795fe6844506 (216 rows), 2021-03-16 efd703a83aa7820c (183 rows), 2021-04-18 b4b12ec2984f655f (292 rows). Each equals the latest history `content_sha256` before and after. The combined digest of all 46519 rows is 80d9767171132e24 before and after. Version counts stay 1 per date and the total over the season stays 365. Slice sha and `loaded_at` per sensor are unchanged. The diff of the before and after output is empty. FIRMS use: 9 calls, 15 transactions, 447176 bytes.
+- **Checks.** `fire-exposure check --date` for each of the 365 dates: exit code 4 (advisory failures only) on 365, none with 1 or 3. `srid_not_9473` and `buildings_exposed_above_poa_buildings` passed on every date, and so did `nrt_slice_after_sp_fetch`. Advisory failures: `low_buildings_per_dwelling` 365 dates, `exposure_change_vs_previous_date` 343 dates, `hotspot_count_above_p99` 17 dates.
+- **Acceptance criteria.**
+  1. Every partition succeeded, with status and duration recorded: Met. 365 SUCCESS in backfill cxwrczyr, latest run per partition 365 SUCCESS, wall duration 16619 s, run median 76 s.
+  2. SP rows for every date for VIIRS S-NPP, NOAA-20 and MODIS, and no NOAA-21 row: Met. 365 slices each, 0 NOAA-21 slices and 0 NOAA-21 hotspots, 0 incomplete dates.
+  3. The peak mapkey_status transaction count is recorded: Met. Attempt 3 peak 84 at 18:03:45Z and attempt 2 peak 18 at 13:51:26Z, against 5000 per 10 minutes.
+  4. Wooroloo buildings exposed at 1 km above 0: Met. Postal Area 6558, 19 on 2021-02-01.
+  5. Re-materialization leaves checksums unchanged: Met. Per-date and combined digests, version counts, slice sha and `loaded_at` identical before and after for 3 dates.
+  6. `fire-exposure check` has no blocking failure: Met. 365 dates, 0 blocking failures.
+  7. Walkthrough 27 exists with the four headings: Met. `docs/walkthroughs/27-backfill.md`.
+- **Follow-ups.**
+  - `low_buildings_per_dwelling` fails on all 365 dates and `exposure_change_vs_previous_date` on 343 of 365. These advisory checks do not separate normal from odd dates on this season, so their thresholds need a review before anyone reads the advisory count as a signal.
+  - `hotspot_count_above_p99` failed on 17 dates: 2020-11-04, 2020-11-09, 2020-11-10, 2021-04-06, 2021-04-14 to 2021-04-25 and 2021-05-04. It compares a sensor's count with the percentile over the earlier dates (291 earlier dates for 2021-04-18).
+  - Evidence files stay on luminosity in `load-checks/st-a4a6/` and `load-checks/st-a4a6/attempt3/`. The ship freeze can be lifted.
