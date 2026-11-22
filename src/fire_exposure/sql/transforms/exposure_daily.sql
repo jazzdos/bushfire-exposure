@@ -1,10 +1,12 @@
 -- Buildings exposed to active fire, per Postal Area and radius, for one UTC date.
 --
 -- A building is exposed at radius r when any part of its footprint lies within
--- r metres, in EPSG:9473, of a passing hotspot of the UTC date. Each building
--- is counted once, by an EXISTS semi-join over the passing hotspots, never by
--- (building, hotspot) pairs. hotspots is the number of distinct passing
--- hotspots within r of at least one building counted in that row.
+-- r metres, in EPSG:9473, of a passing hotspot of the UTC date. nearby holds
+-- each (radius, building, hotspot) where the building lies within the radius
+-- of the hotspot. exposed counts each building once per radius, by DISTINCT
+-- over nearby, never once per (building, hotspot) pair. hotspots is the number
+-- of distinct passing hotspots within r of at least one building counted in
+-- that row.
 --
 -- ABS check: abs_dwellings_exposed is the sum over mesh blocks of dwellings
 -- times the share of the mesh block's area inside the union of the passing
@@ -31,9 +33,23 @@
 --   sp_excluded_types         smallint array of SP type values that are dropped
 --   apply_static_mask         drop hotspots inside ref.static_heat_source cells
 --
--- passing and version_building are NOT MATERIALIZED. Each reference is inlined
--- so the planner can use the GiST index on core.hotspot and on the building
--- partition; a materialized CTE has no index.
+-- passing and version_building are NOT MATERIALIZED, so each reference is
+-- inlined. buffer_union therefore scans the date's hotspots in its own plan,
+-- which keeps the order of the buffers it unions, and so the dwellings
+-- figures, independent of how nearby is planned. The publish SQL copies
+-- passing word for word.
+--
+-- passing_set is MATERIALIZED. A materialized CTE has no index, so nearby can
+-- only be planned outward from the passing hotspots: a nested loop that probes
+-- the building partition's GiST index once per passing hotspot and radius.
+-- The planner estimates about 1 passing row whatever the statistics, because
+-- the instrument and confidence expressions get default selectivity, and that
+-- underestimate only makes the probe look cheaper. With the buildings on the
+-- outside, as in an EXISTS per building, the same underestimate chose a
+-- nested loop over every building with an unindexed ST_DWithin. The cost grows
+-- with the date's passing hotspots and the buildings near them, not with the
+-- size of the building table or the number of dates loaded. nearby is
+-- MATERIALIZED so that exposed and hit read one computed set.
 --
 -- Psycopg parses the whole text, so a percent sign may appear only in a named
 -- placeholder, and comments follow the same rule. S20 may replace this form.
@@ -66,22 +82,28 @@ version_building AS NOT MATERIALIZED (
     LEFT JOIN ref.mesh_block m ON m.mb_code_2021 = b.mb_code_2021
     WHERE b.version_id = %(building_version_id)s::integer
 ),
-exposed AS (
-    SELECT r.radius_m, vb.poa_code_2021, count(*) AS buildings_exposed
-    FROM version_building vb
-    CROSS JOIN radius r
-    WHERE EXISTS (
-        SELECT 1 FROM passing p
-        WHERE ST_DWithin(vb.geom, p.geom, r.radius_m)
-    )
-    GROUP BY r.radius_m, vb.poa_code_2021
-),
-hit AS (
-    SELECT r.radius_m, vb.poa_code_2021, count(DISTINCT p.hotspot_id) AS hotspots
+passing_set AS MATERIALIZED (
+    SELECT p.hotspot_id, p.geom
     FROM passing p
+),
+nearby AS MATERIALIZED (
+    SELECT r.radius_m, vb.osm_type, vb.osm_id, vb.poa_code_2021, p.hotspot_id
+    FROM passing_set p
     CROSS JOIN radius r
     JOIN version_building vb ON ST_DWithin(vb.geom, p.geom, r.radius_m)
-    GROUP BY r.radius_m, vb.poa_code_2021
+),
+exposed AS (
+    SELECT d.radius_m, d.poa_code_2021, count(*) AS buildings_exposed
+    FROM (
+        SELECT DISTINCT n.radius_m, n.osm_type, n.osm_id, n.poa_code_2021
+        FROM nearby n
+    ) d
+    GROUP BY d.radius_m, d.poa_code_2021
+),
+hit AS (
+    SELECT n.radius_m, n.poa_code_2021, count(DISTINCT n.hotspot_id) AS hotspots
+    FROM nearby n
+    GROUP BY n.radius_m, n.poa_code_2021
 ),
 buffer_union AS (
     SELECT r.radius_m,

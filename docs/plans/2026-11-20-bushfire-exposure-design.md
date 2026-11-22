@@ -114,8 +114,8 @@ A `publish` asset writes a static MapLibre page, per-postcode CSV and GeoJSON, a
 
 - A building is exposed at radius r on date d if any part of its footprint is within r of a hotspot from d that passes the filter profile. OSM buildings mapped as nodes count as points.
 - Radii come from config, defaulting to 1, 5 and 10 km. The README states that the radius includes geolocation error.
-- Counts are of distinct buildings, by semi-join, not of building and hotspot pairs (practices P-251 and P-293). A test asserts one row per building.
-- Two query forms are compared with `EXPLAIN ANALYZE` on a real fire day: `EXISTS` with `ST_DWithin`, and a dissolved daily buffer intersected with buildings. The faster form by median warm time is kept and the comparison is written up in `docs/research/`.
+- Counts are of distinct buildings, not of building and hotspot pairs (practices P-251 and P-293). Each building is counted once per radius, by DISTINCT over the matches that each passing hotspot finds through the building GiST index (st-38b3 replaced the S16 EXISTS semi-join, whose plan scanned every building). A test asserts one row per building.
+- Two query forms are compared with `EXPLAIN ANALYZE` on a real fire day: the production form (DISTINCT over the building-GiST matches, st-38b3), and a dissolved daily buffer intersected with buildings. The faster form by median warm time is kept and the comparison is written up in `docs/research/`.
 
 ### Postcodes
 
