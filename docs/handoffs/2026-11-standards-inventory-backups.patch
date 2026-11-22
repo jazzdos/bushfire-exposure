@@ -1,0 +1,52 @@
+From 80ec04e6a1cc85d8536951e395ee26d44245cbae Mon Sep 17 00:00:00 2001
+From: jazzdos <33918812+jazzdos@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 10:36:17 +0800
+Subject: [PATCH] docs: record fire-exposure backups on luminosity
+
+Story st-0be7 of the bushfire-exposure repo added nightly pg_dump backups, a quarterly restore test and log rotation on luminosity. STANDARDS section 11 requires the inventory to change with new timers and a data path; this adds the three fire-exposure user timers and a fire-exposure backups bullet (dump directory, 14 daily plus 8 weekly retention, quarterly restore test, no off-site copy until story st-6e43) to inventory/luminosity.md, and records it in CHANGELOG.md.
+
+Apply order: this patch is independent and applies to the standards HEAD on its own. If 2026-11-standards-inventory-deploy.patch is also being applied, apply that one first and this one second with `git am -3`; the CHANGELOG.md hunk then conflicts because both add the newest entry at the top, so keep both entries, newest first. After both are applied, edit the `Backups: none yet; the nightly pg_dump is story st-0be7.` line in the deploy patch's fire-exposure stack subsection by hand to point at the new Backups bullet.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md            | 4 ++++
+ inventory/luminosity.md | 2 ++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 52538f4..58c079a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,9 @@
+ # Changelog
+ 
++## 2026-11-22 fire-exposure backups recorded
++
++- `inventory/luminosity.md` records the three `fire-exposure` user timers under Other timers and services (`fire-exposure-backup` daily 02:30, `fire-exposure-restore-test` quarterly, `fire-exposure-logrotate` daily 00:00) and a fire-exposure bullet under Backups (dumps in `/mnt/data/fire-exposure/curated/pgdump/`, 14 daily plus 8 weekly retention, quarterly restore test, no off-site copy until story st-6e43). Inventory-only change, no STANDARDS.md edit; section 11 requires the inventory to change with new timers and a data path. The file's line 1 is left unchanged because the rest of it was not rechecked. Prepared as a patch by story st-0be7 of the bushfire-exposure repo for Jarrod to apply. Apply it after `2026-11-standards-inventory-deploy.patch`; that patch's `Backups: none yet` line in the fire-exposure stack subsection then needs updating by hand.
++
+ ## 2026-11-20 fire-exposure remote recorded
+ 
+ - The `fire-exposure` row in `inventory/projects.md` now records the Remote as `github:jazzdos/bushfire-exposure` (previously `none yet`) and its Notes cell drops `Remote not yet created.`; the repo was pushed to a new private GitHub repo on 2026-11-20. Inventory-only change, no STANDARDS.md edit; section 11 requires the inventory to change with a remote, and this patch does so in one commit. Prepared as a patch by story st-ff7c of the bushfire-exposure repo for Jarrod to apply.
+diff --git a/inventory/luminosity.md b/inventory/luminosity.md
+index 2401c81..fc22f0c 100644
+--- a/inventory/luminosity.md
++++ b/inventory/luminosity.md
+@@ -81,6 +81,7 @@ Times are host local (Australia/Melbourne) unless marked.
+ - `quality-webhook.service` (system unit, inactive and disabled on 2026-10-21)
+ - User timers: `media-backup` (daily 03:00), `media-backup-weekly` (Sunday 03:30, a verified copy since 2026-10-21), `media-restore-test` (monthly, the 2nd at 04:00, since 2026-10-21), `reboot-check` (daily 09:00), `sysmap-check` (Monday 09:15, facts drift against the live host)
+ - `accu-tracker` user timer and oneshot service (`accu-tracker` codename, installed 2026-11-03 with `system/install.sh`): the 2nd of each month at 04:30 UTC, runs `accu-tracker monthly --yes --publish` under `~/dataplatform/bin/timer_guard.sh`, data root `/mnt/data/accu-tracker`. Alerts through `media-failure@` on failure and Uptime Kuma monitor #20 when a month is missed. First unattended firing is 2026-12-02.
++- `fire-exposure` user timers (`fire-exposure` codename, installed 2026-11-22 from story st-0be7 of the bushfire-exposure repo by `deploy/backup/install.sh`, scripts under `~/.local/lib/fire-exposure/backup`): `fire-exposure-backup` (daily 02:30, `pg_dump` of the exposure database from the postgis container), `fire-exposure-restore-test` (quarterly, `OnCalendar=quarterly`: restores the newest dump into a scratch database, compares row counts and posts the result to Discord) and `fire-exposure-logrotate` (daily 00:00, rotates `~/logs/fire-exposure/*.log` weekly, 8 kept). Backup and restore-test alert on failure through `fire-exposure-alert@`.
+ - `media-failure@.service` (user unit): Discord alert on failure of any media user service; the weekly `docker-update` timer was removed on 2026-09-06 when the images were pinned
+ - `4-rosslyn-st-accounts-web-1` container (`rosslyn` codename), rebuilt 2026-10-21 with the corrected bill-split templates
+ - `tt-hourly` (hourly), `tt-health` (every 15 minutes) and `tt-triage` (07:30 Australia/Perth) timers plus `tt-remote-control.service` (user units, `ticket-triage` codename), installed 2026-10-14 by `scripts/install-luminosity.sh`; the env file is `~/.config/ticket-triage/env` (mode 600) and holds the Uptime Kuma API key since 2026-10-21
+@@ -145,6 +146,7 @@ Installed 2026-11-01 without root, so updates are manual:
+ 
+ - the dataplatform `backup` timer runs daily at 04:00 UTC, listed under dataplatform timers above
+ - media-server: `media-backup` tars the config tree nightly at 03:00 into `/mnt/data/media-server/backups/` with sqlite snapshots; `media-backup-weekly` copies the newest archive on Sunday and verifies the copy (since 2026-10-21); `media-restore-test` extracts the newest archive into a scratch directory and integrity-checks its databases monthly (since 2026-10-21; first run 2026-10-21, 4 databases ok). All three alert to Discord through `media-failure@`, and a Kuma push monitor (`backup-success`) goes down when no backup has pinged for 25 hours
++- fire-exposure: `fire-exposure-backup` writes `YYYY-MM-DD.dump` (custom format, schemas meta, core and mart) and a `.counts` row-count sidecar to `/mnt/data/fire-exposure/curated/pgdump/` nightly at 02:30; retention is the newest 14 daily dumps plus the newest dump of each of the 8 newest ISO weeks. `ref` is rebuilt from extracts and is not dumped. `fire-exposure-restore-test` restores the newest dump into scratch database `exposure_restore_test` each quarter (first run 2026-11-22, 10 tables, counts equal) and each result is recorded in the repo's `docs/ops-log.md`. No off-site copy yet; that is story st-6e43 of the bushfire-exposure repo.
+ - policy and procedure: media-server `docs/system/how-to/operations.md` (backup and restore sections) and the `backup-failed` playbook; `system/restore.sh --dry-run` reports host drift against the tracked units, crontab, logrotate stanza and compose file
+ - unit files, crontab and compose files are committed to their owning repos; the dataplatform repo has no `docs/` tree yet
+ 
+-- 
+2.54.0 (Apple Git-157)
+

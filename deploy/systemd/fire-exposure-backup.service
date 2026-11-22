@@ -1,0 +1,9 @@
+[Unit]
+Description=fire-exposure nightly pg_dump
+OnFailure=fire-exposure-alert@%n.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/lib/fire-exposure/backup/backup.sh
+TimeoutStartSec=1h

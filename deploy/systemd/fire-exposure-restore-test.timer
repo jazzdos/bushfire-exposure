@@ -1,0 +1,9 @@
+[Unit]
+Description=Restore the newest fire-exposure dump into a scratch database each quarter
+
+[Timer]
+OnCalendar=quarterly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

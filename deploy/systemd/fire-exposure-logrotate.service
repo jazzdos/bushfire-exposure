@@ -1,0 +1,7 @@
+[Unit]
+Description=Rotate fire-exposure logs
+OnFailure=fire-exposure-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state %h/.local/state/fire-exposure/logrotate.status %h/.config/fire-exposure/logrotate.conf
