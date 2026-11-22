@@ -51,9 +51,12 @@ Story st-0be7 installed the backup machinery from the working tree with `deploy/
 
 ## 2026-11-22 First full WA load on luminosity
 
-Story st-83f8 shipped the release, loaded the ABS reference data and the OSM buildings on luminosity, and ran the 5-date Dagster backfill. All five backfill runs failed at the first step, so `mart.exposure_daily` is empty and the schedule was not switched on. Each criterion that was not met is stated below with its reason.
+Story st-83f8 shipped the release, loaded the ABS reference data and the OSM buildings on luminosity, ran the 5-date Dagster backfill (2026-11-17 to 2026-11-21) and started the `daily_refresh` schedule and the `run_failure_alert` sensor. The work took three attempts. The first stopped at the ABS load (st-f985, st-3931), and the second loaded ABS and OSM and then failed all 5 backfill runs at `firms_raw` on the FIRMS trailing-newline check (fixed by st-8907). The third shipped main at `fccb6ec` and ran the backfill: the latest run for each of the 5 dates succeeded, `mart.exposure_daily` holds rows for every date (369 in total), and `fire-exposure check --date` exits 4 (advisory rows only, no blocking failure) for all 5. One date, 2026-11-20, needed a second one-partition backfill after its exposure query was cancelled at 44 min 45 s; the cause is filed as st-5424 and is not fixed here. All six story criteria are met; see the acceptance criteria bullet. The earlier figures are kept below as history.
 
 - **Release.** `deploy/ship.sh d7b4a430016aa2f98cf7b1dda9b56d1f1ed4b050` (main at the time) ran from 06:20:30Z to 06:20:57Z and exited 0. `--dry-run` printed the 7 steps and exited 0. Migrations pending: none ("no migrations to apply", 12 rows in `meta.schema_migrations`, equal to the 12 migration files). All 4 fire-exposure containers were up afterwards (postgis and code healthy), `current` pointed at the shipped sha, `FIRE_EXPOSURE_GIT_SHA` in the code container matched, and `systemctl --user is-active fire-exposure` printed `active`. The host ran 29 containers before and 29 after, so other stacks were untouched.
+- **Release (later ships).**
+  - `b3abdb7` (`b3abdb719cd75885a04b0822bf9fd54da0b6d85a`) was shipped for st-8518 at about 09:20Z, before attempt 3. The code container then had `HostConfig.Memory` 6442450944 (6g) and `oom_kill` 0.
+  - Attempt 3 shipped main at `fccb6ec` (`fccb6ecaf27ee89689ba4cf57bd972d8d57a77c6`, which includes st-8907 and st-8518). `deploy/ship.sh --dry-run` exited 0, and `deploy/ship.sh` ran from 10:09:40Z to 10:10:12Z and exited 0 ("no migrations to apply"). Afterwards `current` pointed at the shipped sha, `FIRE_EXPOSURE_GIT_SHA` in the code container matched, 4 fire-exposure containers were up (postgis and code healthy), `meta.schema_migrations` held 12 rows against 12 migration files, `ref.building_current` was still 388631, and the code container had `HostConfig.Memory` 6442450944 and OOMKilled false. The host ran 29 containers before and 29 after. All 4 schedules and the sensor were still STOPPED after the restart.
 - **First attempt.** The first attempt shipped 192a3e0de61c084faf4bc2b1917f8616e997fbf1 (04:25:15Z to 04:25:38Z, exit 0, 29 containers before and after). It stopped at `load-abs` on `MB_2021_AUST_GDA2020.shp: no authoritative CRS found in .prj or .shp.xml, expected EPSG:7844`, because the mesh block `.prj` writes the EPSG code unquoted (st-f985). A scratch load then found a blank area on the non-spatial mesh blocks in the counts workbook, fixed in st-3931. Nothing was loaded in the first attempt (0 rows in `ref.mesh_block`, `ref.postal_area` and `ref.abs_edition`).
 - **ABS fetch (first attempt, as_of 20261122T042845Z).** `fire-exposure ref fetch-abs` without `--yes` exited 1 in 2 s and printed the estimate: mesh block zip and postal area zip size unknown, counts workbook 15.1 MB, allocation workbook 18.6 MB, total unknown and counted as over the 200 MB threshold. With `--yes` it exited 0 in 17 s. The raw tree was 304M with one timestamp directory per dataset. The files were not fetched again and the raw tree was not touched.
 
@@ -75,7 +78,7 @@ Story st-83f8 shipped the release, loaded the ABS reference data and the OSM bui
   - Load (`fire-exposure ref load-osm`, 07:18:13Z to 07:18:58Z): rc 0 in 45 s. Output: `loaded building version 1`; `buildings: 388631 (388094 polygons, 537 points)`; `without mesh block: 387`.
   - `ref.building_version` holds 1 row: version_id 1, extract_date 2026-11-21, source_sha256 96c8b54f512cd2133cadf54d02c352cf5d56fbeaf877ec570430dd7e7c04a43b, filtered_sha256 1e5ac5c606cb93b92d4bc74f37d7b9fc0c8f9ace27eecbb52ea01bf11fd80fc8, row_count 388631. `meta.fetch_log` holds one `osm_buildings` row (as_of 20261121T212051Z, sha256 equal to the filtered_sha256, 15837755 bytes).
   - `ref.building_current` holds 388631 rows. 387 have a NULL `mb_code_2021` (0.100%, 387 of 388631, equal to the loader's `without mesh block: 387`). That is not above 1%, so no story was needed for it.
-- **Dagster backfill (failed).** The 5 dates were 2026-11-17 to 2026-11-21. Before the backfill `daily_refresh`, `osm_monthly`, `sp_catchup` and `verify_dea_weekly` were STOPPED and `run_failure_alert` was STOPPED. Backfill id `vxlphykv` (`daily_assets`, started 07:20:21Z, bulk action COMPLETED, meaning all 5 runs were launched). All 5 runs ended FAILURE at the step `firms_raw`; `hotspots` and `exposure_daily` never started.
+- **Dagster backfill (attempt 2, history, failed).** Backfill `vxlphykv` failed at `firms_raw` and was fixed by st-8907; attempt 3 is the next bullet. The 5 dates were 2026-11-17 to 2026-11-21. Before the backfill `daily_refresh`, `osm_monthly`, `sp_catchup` and `verify_dea_weekly` were STOPPED and `run_failure_alert` was STOPPED. Backfill id `vxlphykv` (`daily_assets`, started 07:20:21Z, bulk action COMPLETED, meaning all 5 runs were launched). All 5 runs ended FAILURE at the step `firms_raw`; `hotspots` and `exposure_daily` never started.
 
   | partition | start (UTC) | end (UTC) | duration | status | body chars |
   | --- | --- | --- | ---: | --- | ---: |
@@ -89,8 +92,33 @@ Story st-83f8 shipped the release, loaded the ABS reference data and the OSM bui
   - Cause: `src/fire_exposure/sources/firms.py` rejects any response whose body does not end with a newline (`not text.endswith("\n")`). A diagnostic GET from inside the code container for 2026-11-21 and 2026-11-17 returned 127567 and 154913 characters, no trailing newline, no CRLF, and a complete last row. The live FIRMS area CSV response has no trailing newline, so the truncation check rejects every real response. This is a loader defect and it was not fixed in this story. Follow-up: st-8907.
   - `meta.run` holds 5 rows (kind backfill, status failed, failed step `fetch:VIIRS_NOAA20`, one per date, git_sha d7b4a430016aa2f98cf7b1dda9b56d1f1ed4b050). `core.hotspot` holds 0 rows, `mart.exposure_daily` holds 0 rows for all 5 dates, `meta.fetch_log` holds 0 FIRMS rows. `mart.exposure_computed` was not read, because no run reached `exposure_daily`.
   - `fire-exposure check --date <date>` was not run for any of the 5 dates, because there is no data to check, so there is no exit code to report.
-  - `daily_refresh` (cron `17 2 * * *`) and `run_failure_alert` were not switched on and remain STOPPED. There is no next tick. No alert was raised.
-- **Resources.**
+  - At the end of attempt 2, `daily_refresh` (cron `17 2 * * *`) and `run_failure_alert` were not switched on. No alert was raised.
+- **Dagster backfill (attempt 3).** Backfill `incyuanw` (`daily_assets`, 2026-11-17, 18, 19, 20 and 21, launched 10:15:00Z, bulk action COMPLETED). Before it, the 4 schedules and the sensor were STOPPED, `meta.run` held 5 rows (attempt 2), and `core.hotspot` and `mart.exposure_daily` held 0 rows. Runs started 2 at a time. Run durations are end minus start; the counting run is the latest run for the date.
+
+  | partition | counting run | start (UTC) | end (UTC) | duration | status |
+  | --- | --- | --- | --- | ---: | --- |
+  | 2026-11-17 | `54d83016` (incyuanw) | 10:15:12 | 10:17:40 | 148 s | SUCCESS |
+  | 2026-11-18 | `3e2f9fba` (incyuanw) | 10:15:17 | 10:17:40 | 143 s | SUCCESS |
+  | 2026-11-19 | `3fb77ead` (incyuanw) | 10:17:46 | 10:20:25 | 159 s | SUCCESS |
+  | 2026-11-20 | `e7fcb071` (pmmeunwq) | 11:08:21 | 11:11:10 | 170 s | SUCCESS |
+  | 2026-11-21 | `94dfd43d` (incyuanw) | 10:20:34 | 11:02:29 | 2515 s | SUCCESS |
+
+  - **2026-11-20 rerun.** The first 2026-11-20 run, `2753ab8a` (incyuanw, 10:17:49Z), ended FAILURE at 11:03:48Z. The `exposure_daily` step (one SQL statement, running since 10:19:02Z) was cancelled with `pg_cancel_backend` on our own exposure database backend at 11:03:47Z, after 44 min 45 s; its `meta.run` row is `failed`, failed step `exposure`. That run stays as history. A one-partition backfill `pmmeunwq` for 2026-11-20 was launched at 11:08:07Z and its run `e7fcb071` succeeded (exposure step 11:08:56Z to 11:10:56Z, 120 s). Backfill `incyuanw` and backfill `pmmeunwq` are both COMPLETED. `core.hotspot` for 2026-11-20 held 4156 rows before and after the rerun (sensor-day slice replacement).
+  - **Slow exposure step.** The 2026-11-21 exposure step ran 10:21:28Z to 11:02:16Z (40 min 48 s). The three earlier exposure steps took 52 s, 43 s and 61 s (2026-11-17, 18, 19). The cause: the exposure transform for a date starts seconds after that date's hotspots are loaded, before autovacuum has analyzed `core.hotspot`. With no `pg_stats` entry for the date the planner estimates 1 hotspot row, and the exposed CTE becomes a nested loop over every building and radius (388631 x 3 rows) with `st_dwithin` as an unindexed join filter. With statistics it uses the `hotspot_geom_gist` index. `EXPLAIN` for 2026-11-22 (not yet in `pg_stats`) showed the slow plan, and `EXPLAIN` for 2026-11-19 and 2026-11-20 (in `pg_stats`) showed the indexed plan. With statistics, the 2026-11-20 exposure step run alone took 120 s. The postgis container is capped at 1 CPU and was at 100 to 104% CPU during the slow steps; no error, OOM kill or restart occurred. Filed as story st-5424 (analyze `core.hotspot` after the hotspot load) and not fixed in st-83f8. Until it ships, each `daily_refresh` run takes the slow path for its new date (about 40 min at current hotspot counts) and still completes.
+  - **Per-date data** (2026-11-22, after the backfills). The exposed total is the sum of `buildings_exposed` over all postcodes and radii in `mart.exposure_daily`. The `meta.run` column gives the status of the rows for the counting run; `fire-exposure check --date <date>` exit codes are 0 clean, 4 advisory only, 3 blocking, 1 error.
+
+    | date | `core.hotspot` rows | `mart.exposure_daily` rows | exposed total | `meta.run` status | `check` exit | advisory failures (rows) |
+    | --- | ---: | ---: | ---: | --- | ---: | --- |
+    | 2026-11-17 | 4491 | 114 | 86145 | 3 succeeded | 4 | `low_buildings_per_dwelling` 64 |
+    | 2026-11-18 | 4133 | 57 | 5857 | 3 succeeded | 4 | `exposure_change_vs_previous_date` 33, `low_buildings_per_dwelling` 32 |
+    | 2026-11-19 | 4067 | 61 | 6317 | 3 succeeded | 4 | `low_buildings_per_dwelling` 32 |
+    | 2026-11-20 | 4156 | 95 | 92529 | 3 succeeded (rerun) | 4 | `exposure_change_vs_previous_date` 29, `low_buildings_per_dwelling` 49 |
+    | 2026-11-21 | 3002 | 42 | 5175 | 3 succeeded | 4 | `exposure_change_vs_previous_date` 28, `low_buildings_per_dwelling` 27 |
+
+  - **Totals.** `core.hotspot` 19849 (rows exist only for these 5 dates), `mart.exposure_daily` 369 (114 + 57 + 61 + 95 + 42), `mart.exposure_computed` 5 (1 per date), `meta.run` 23 (5 attempt-2 failed, 17 succeeded, 1 failed exposure row from the cancelled run; none running), Dagster runs 11 (SUCCESS 5, FAILURE 6: the 5 attempt-2 runs and `2753ab8a`). No date has zero `mart.exposure_daily` rows, and no check exited 3 or 1.
+  - **Check output.** The blocking checks `srid_not_9473` and `buildings_exposed_above_poa_buildings` pass on all 5 dates, as do `nrt_slice_after_sp_fetch` and `hotspot_count_above_p99` (advisory). `low_buildings_per_dwelling` lists postcodes where OSM buildings per ABS dwelling is low or zero (for example postcode 0872 with 0 buildings). `exposure_change_vs_previous_date` compares adjacent dates in this 5-date backfill; for 2026-11-18 and 2026-11-21 it lists postcodes at 10 km dropping to 0, and for 2026-11-20 it lists rises from 0. Both are advisory by design. The raw output is saved on luminosity under `load-checks/`, with no secrets in it.
+- **Schedule and sensor.** After the 5 runs succeeded and every check exited 4, `dagster schedule start daily_refresh` and `dagster sensor start run_failure_alert` ran at 11:18:18Z. `daily_refresh` (cron `17 2 * * *`) is RUNNING and `run_failure_alert` is RUNNING (the only sensor). `osm_monthly`, `sp_catchup` and `verify_dea_weekly` were left STOPPED. The next tick of `daily_refresh`, read from the webserver `futureTicks`, is 2026-11-23T02:17:00Z. No tick has happened yet, so no scheduled run has been observed. Dagster held 11 runs before and 4 minutes after the start, so no run was launched. The daemon container stayed running (RestartCount 0, OOMKilled false, 118 MiB of 512 MiB at the last sample).
+- **Resources (attempt 2).** These are the figures from the failed attempt-2 backfill, kept as history; the attempt-3 figures follow.
 
   | measure | before (06:20Z) | after (07:21Z) |
   | --- | --- | --- |
@@ -111,6 +139,29 @@ Story st-83f8 shipped the release, loaded the ABS reference data and the OSM bui
   | dagster-daemon | 221.0 | 512 | 409.6 | 43.2% |
 
   The code container exceeded 80% of its limit: 3980.3 MiB at 07:16:53Z, during the osmium clip step of the OSM fetch (it stayed between 2174 and 3395 MiB until 07:17:42Z, dipped to 63.7 MiB at 07:17:49Z, read 2185 MiB at 07:17:56Z, and was about 54 MiB from 07:18:03Z, after the fetch ended at 07:18:02Z). The container was not OOM-killed (OOMKilled false, restart count 0) and stayed healthy. `docker stats` usage can include page cache from reading the 977 MB extract, so the figure is an upper bound on anonymous memory. The cgroup counters read afterwards show memory.peak at the 4 GiB limit, 682 `max` events (reclaim at the limit) and 0 OOM kills. Follow-up: st-8518. The daemon peak includes the Dagster CLI processes run inside it for the backfill and listings. postgis, dagster-webserver and dagster-daemon stayed under 80%.
+- **Resources (attempt 3).** Measured on luminosity at 11:22Z on 2026-11-22, after the backfills and the schedule start.
+
+  | measure | value |
+  | --- | --- |
+  | `df -h /mnt/data` | 7.3T size, 5.0T used, 2.3T avail, 69% |
+  | raw | 321M |
+  | interim | 947M |
+  | dagster | 392K |
+  | `pg_database_size('exposure')` | 188 MB |
+  | `pg_database_size('dagster')` | 11 MB |
+
+  The `pg` data directory size was not recorded (the directory is not readable by the login user).
+
+  Peak `docker stats` memory in attempt 3, from one sampler on luminosity (10:11:15Z to 11:22:17Z, 606 samples per container). The nominal interval was 5 s and the observed interval was about 7 s (572 gaps of 7 s, 30 of 8 s, 3 of 6 s), so a spike shorter than about 7 s can be missed. The sampler was stopped at 11:22:17Z and none is running. The code `mem_limit` is now 6g.
+
+  | service | peak (MiB) | peak time (UTC) | mem_limit (MiB) | 80% of limit (MiB) | used |
+  | --- | ---: | --- | ---: | ---: | ---: |
+  | postgis | 474.4 | 10:19:28Z | 2048 | 1638.4 | 23.2% |
+  | code | 1312.8 | 10:16:12Z | 6144 | 4915.2 | 21.4% |
+  | dagster-webserver | 128.9 | 10:11:51Z | 512 | 409.6 | 25.2% |
+  | dagster-daemon | 217.6 | 11:08:12Z | 512 | 409.6 | 42.5% |
+
+  No service exceeded 80% of its limit; the highest is the daemon at 42.5%, so no discovered-work story is needed for memory. At 11:22Z all four containers had OOMKilled false, RestartCount 0 and status running (postgis and code healthy), and the cgroup `memory.events` for code and postgis read `oom` 0, `oom_kill` 0, `max` 0 and `high` 0.
 - **Queries.**
 
   ```sql
@@ -123,10 +174,33 @@ Story st-83f8 shipped the release, loaded the ABS reference data and the OSM bui
   SELECT * FROM ref.building_version;                           -- 1 row
   SELECT dataset, as_of, sha256, bytes FROM meta.fetch_log
    WHERE dataset LIKE 'abs_%' OR dataset = 'osm_buildings' ORDER BY dataset;
-  SELECT count(*) FROM mart.exposure_daily;                     -- 0
+  SELECT utc_date, count(*), sum(buildings_exposed)
+    FROM mart.exposure_daily GROUP BY 1 ORDER BY 1;
+  -- 2026-11-17 114 86145, 2026-11-18 57 5857, 2026-11-19 61 6317,
+  -- 2026-11-20 95 92529, 2026-11-21 42 5175 (369 rows in total)
+  SELECT utc_date, count(*) FROM core.hotspot GROUP BY 1 ORDER BY 1;
+  -- 4491, 4133, 4067, 4156, 3002 (19849 in total)
   ```
 
-- **Acceptance criteria not met.** The mart rows for 5 dates, the `fire-exposure check` exits and the running `daily_refresh` schedule are not done. The cause is the FIRMS truncation check described above, which fails all 5 runs at `firms_raw`; the data and the dates were not changed and the check was not weakened. Follow-up: st-8907 fixes the FIRMS check; this story then reruns the backfill, the checks and the schedule start. The criteria for the ABS counts, the postal area and building counts with the NULL share, the SOURCES.md rows and the walkthrough are met.
+  Check and schedule commands, run from the login shell on luminosity:
+
+  ```
+  docker exec fire-exposure-code-1 fire-exposure check --date 2026-11-21   # exit 4 for each of the 5 dates
+  docker exec fire-exposure-dagster-daemon-1 dagster schedule list -w /opt/dagster/workspace.yaml -l fire_exposure
+  docker exec fire-exposure-dagster-daemon-1 dagster sensor list -w /opt/dagster/workspace.yaml -l fire_exposure
+  ```
+
+  The schedule and sensor were started with `dagster schedule start daily_refresh` and `dagster sensor start run_failure_alert` inside the daemon container; the full flags of those two calls were not recorded.
+
+- **Acceptance criteria.** All six are met.
+  1. Met. `ref.mesh_block` holds 43322 rows, equal to the ABS WA mesh block count of 43322 (`ogrinfo`, `STE_CODE21='5'`), 5 of them without geometry in both.
+  2. Met. `ref.postal_area` holds 385 rows, `ref.building_current` holds 388631, and 387 have a NULL `mb_code_2021` (0.100%, under 1%), so no story was filed for the share.
+  3. Met. `mart.exposure_daily` holds rows for each of the 5 latest dates (2026-11-17 to 2026-11-21: 114, 57, 61, 95 and 42), and `fire-exposure check --date` exits 4 for all 5 (advisory rows only, no blocking failure).
+  4. Met. `daily_refresh` is RUNNING (cron `17 2 * * *`) and its next tick is 2026-11-23T02:17:00Z. No scheduled tick has been observed yet. `run_failure_alert` is RUNNING; the other 3 schedules are STOPPED.
+  5. Met. The ABS rows and the `osm_buildings` row in `data/SOURCES.md` carry a retrieved date and a sha256; `tests/test_abs_fetch.py::test_sources_register_rows` and `tests/test_osm_fetch.py::test_sources_row` check this.
+  6. Met. `docs/walkthroughs/25-first-load.md` exists with the four headings What changed, Why, How to check and Likely questions.
+
+  Open follow-ups: st-5424 (slow exposure plan for a newly loaded date), st-deb5 (Geofabrik fallback) and the advisory check rows above.
 - **Register.** `data/SOURCES.md` rows for the four ABS datasets and `osm_buildings` now carry retrieved dates and sha256. The `osm_buildings` cell holds `<source sha256> (filtered <filtered sha256>)`, with retrieved date 2026-11-22.
 
 ## 2026-11-22 Code container memory measurement
