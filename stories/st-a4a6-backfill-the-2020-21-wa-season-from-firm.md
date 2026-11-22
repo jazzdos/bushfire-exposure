@@ -27,193 +27,190 @@ Launch a Dagster backfill of the 365 partitions from 2020-07-01 to 2021-06-30. T
 
 ## Implementation Plan
 
-# st-a4a6 Backfill the 2020-21 WA season from FIRMS SP: execution plan
+# st-a4a6 Backfill the 2020-21 WA season from FIRMS SP: execution plan (attempt 3)
 
-This story is a live load. No code, SQL, deploy file, story file or scan script changes. The only tracked changes are a new section in `docs/ops-log.md` and the new file `docs/walkthroughs/27-backfill.md`. The work runs in two segments with an orchestrator poll between them:
-- Batch 1 does the preflight, takes the mapkey baseline, starts the samplers, times the dense partition, launches the main backfill, watches the first partitions and returns an ETA.
-- The orchestrator then polls cheaply.
-- Batch 2 checks the final state, re-materializes 3 dates, runs the checks, writes the docs and runs the scans.
+This story is a live load on luminosity. It changes no code, SQL, deploy file, test, story file or scan script. The only tracked changes are:
+- a new section at the end of `docs/ops-log.md`
+- a new file `docs/walkthroughs/27-backfill.md`
 
-## Findings verified at planning time (2026-11-22, about 13:20Z)
+Both are written and committed in batch 2. The work runs in two segments with cheap orchestrator polls between them.
 
-1. **Branch.** `story/st-a4a6` (f39d535) is an ancestor of main b9c5c24 and 3 commits behind (st-5424 code, its ops-log section, walkthrough 44 and test, board). `git merge --ff-only main` in the worktree creates no commit and avoids an end-of-file conflict in `docs/ops-log.md`. Batch 1 step 0 does this fast-forward and batch 2 repeats the check. The review base for this story is therefore b9c5c24, not f39d535.
-2. **NOAA-21 (the story text is inaccurate).** `sensors_for('wa', d)` in `src/fire_exposure/sources/firms.py` returns VIIRS_SNPP, VIIRS_NOAA20, VIIRS_NOAA21 and MODIS for every date in range, because `src/fire_exposure/areas.toml` gives VIIRS_NOAA21 no first date. The outcome the AC wants still holds, through a different mechanism:
-   - `route()` returns None because the FIRMS availability table lists VIIRS_NOAA21_SP from 2023-03-01 and VIIRS_NOAA21_NRT from 2024-01-17.
-   - `fetch_firms` in `src/fire_exposure/orchestration/steps.py` records the sensor under `counts.unavailable` and sends no request.
-   - `_load` in `src/fire_exposure/cli/hotspots.py` records it as `unlanded` and writes no slice.
-   - The docs must describe this mechanism accurately.
-3. **Availability cache** (`interim/firms/data_availability_2026-11-22.csv`):
+## Findings verified at planning time (2026-11-22, about 17:41Z)
 
-   | Source | From | To |
-   | --- | --- | --- |
-   | MODIS_SP | 2000-11-01 | 2026-08-31 |
-   | VIIRS_NOAA20_SP | 2018-04-01 | 2026-08-31 |
-   | VIIRS_SNPP_SP | 2012-01-20 | 2026-08-31 |
-   | VIIRS_NOAA21_SP | 2023-03-01 | 2026-08-31 |
-   | VIIRS_NOAA21_NRT | 2024-01-17 | 2026-11-22 |
-
-   S-NPP, NOAA-20 and MODIS route to SP for the whole range, so there are 3 calls per date.
-4. **Cost.** `transaction_cost` on the wa bbox (112.5, -35.5, 129.1, -13.5) gives 1 tile. VIIRS costs 2 and MODIS costs 1 (0.5 rounded up), so each date costs 5.
-   - Expected calls: about 3 x 369 = 1107. That is 365 main, 1 timing, 3 re-materialized, plus any retries.
-   - Expected transactions: about 1845, plus 25 for the 02:17Z daily tick (5 NRT dates x 5).
-   - Availability: about 1 GET per new wall-clock UTC day (cached in `interim/firms`).
-   - The rolling 10-minute peak should be in the tens, far below the limit of 5000.
-   - Bytes are estimated from `meta.fetch_log` after the first partitions. The guess is 0.3 to 1 GB in total, all on luminosity, with 2.3 TB free.
-5. **Queue** (`deploy/dagster.yaml`): QueuedRunCoordinator with `max_concurrent_runs` 2 and a `dagster/partition` limit of 1 per value.
-   - `dagster job backfill` creates every run as QUEUED and marks the bulk action COMPLETED straight away. Progress therefore comes from `runs` plus `run_tags`, not `bulk_actions`.
-   - `--to` is inclusive (`validate_partition_slice` returns index + 1).
-   - Tagging the backfill runs `dagster/priority` = -1 lets the 5 runs of the daily tick go first.
-6. **Cancelling runs.** No `dagster run terminate` CLI exists. Cancel through the GraphQL `terminateRuns` mutation (SAFE_TERMINATE) on `http://dagster-webserver:3000/graphql`. QUEUED runs are cancelled from the queue; started runs get a gRPC cancel from DefaultRunLauncher. A transform statement can outlive its run, so orphan backends are cancelled with `pg_cancel_backend` only when they match a cancelled run.
-7. **Schedules and timers.**
-   - `daily_refresh` (cron `17 2 * * *` UTC, DAILY_LOOKBACK 5) queues 5 runs, 2026-11-18 to 22, at 2026-11-23T02:17Z.
-   - The backup timer runs at 02:30 AEDT (15:30Z): `pg_dump -Fc -n meta -n core -n mart` inside postgis.
-   - Neither is stopped. Their outcomes are recorded.
-8. **Checksum.** The definition is `_HISTORY_HASH_SQL` in `src/fire_exposure/exposure.py`: sha256 over the key's `mart.exposure_daily` rows. `append_history` adds a version only when the hash changes.
-9. **Wooroloo.** The point (116.31 E, 31.80 S), transformed from 4326 to 9473 and tested with ST_Covers against `ref.postal_area`, falls in POA 6558.
-10. **Seeded dates.** `random.Random(20261122).sample(days, 3)` over the 365 dates gives 2020-10-30, 2021-03-16 and 2021-04-18.
-11. **Spotting exposure statements.** psycopg binds on the server, so `pg_stat_activity` shows `$n` placeholders. The transform text begins with `-- Buildings exposed to active fire`, which identifies exposure statements.
-12. **`fire-exposure check`** (`src/fire_exposure/cli/check.py`) runs read-only SQL with no alerts. Exit codes: 0 clean, 3 blocking, 4 advisory only, 1 error, 2 usage.
-13. **Alerts and asset checks.**
-    - `run_failure_alert` posts to Discord on any failed run.
-    - Only `srid_not_9473` and `buildings_exposed_above_poa_buildings` are blocking asset checks.
-    - `hotspot_freshness` will fail on old partitions without failing the runs.
+1. **Branch.** The worktree `~/Documents/bushfire-exposure/.worktrees/st-a4a6` is on `story/st-a4a6` at 32287f6, which equals main, and is clean. The review base is 32287f6. Both batches fast-forward to main if it moved, with no commit.
+2. **Live state.** Main 32287f6 was shipped at about 17:29Z, and the 4 containers have been up since then (postgis and code healthy). Dagster has no QUEUED or STARTED run. The latest bulk actions are `stmibsxt` (17:33:54Z), `bxptqylm`, `jfqimhwv` and `pmmeunwq`, all COMPLETED. `/mnt/data` has 2.3T free (70% used).
+3. **Deployed transform.** `src/fire_exposure/sql/transforms/exposure_daily.sql` has `passing_set AS MATERIALIZED` and `nearby AS MATERIALIZED` (st-38b3). `fire_exposure.load.hotspots.analyze_hotspots` exists (st-5424). The check run `stmibsxt` for 2021-02-02 took 63 s per run: fetch 5 s, load 2 s, exposure 15 s. Attempt 2 runs carried about 60 s of fixed overhead each (run_s minus exposure_s in `steps-main-stopped.txt`). With 2 concurrent runs that projects to about 35 to 50 s of wall clock per date, so about 3.5 to 5 h for 365 dates.
+4. **NOAA-21 (the story text is inaccurate).**
+   - `sensors_for('wa', d)` returns VIIRS_NOAA21 for every date, because `src/fire_exposure/areas.toml` gives it no `from`.
+   - `route()` in `src/fire_exposure/sources/firms.py` returns None because the availability table starts VIIRS_NOAA21_SP on 2023-03-01 and VIIRS_NOAA21_NRT on 2024-01-17.
+   - `fetch_firms` in `src/fire_exposure/orchestration/steps.py` records the sensor under `meta.run.counts.unavailable` and sends no request, so no slice is written.
+   - The docs must describe this mechanism, not say that `sensors_for` leaves it out.
+5. **Cost.** The WA bbox is one tile. VIIRS SP costs 2 and MODIS SP costs 1, so each date makes 3 calls costing 5 transactions.
+   - Main backfill: 1095 calls and 1825 transactions.
+   - Re-materialization: 9 calls and 15 transactions.
+   - Availability: about 1 GET per new UTC day (cached in `interim/firms`).
+   - Attempt 2 measured 874657 bytes over 15 dates, so about 21 MB for 365. That is below the 500 MB threshold.
+6. **Queue** (`deploy/dagster.yaml`): `max_concurrent_runs` 2, with `dagster/partition` limited to 1 per value. `dagster job backfill` creates all 365 runs QUEUED at once and marks the bulk action COMPLETED, so progress comes from `runs` and `run_tags`. A `dagster/priority` tag of -1 lets the 5 `daily_refresh` runs (02:17Z) go first. The backup timer runs at 15:30Z, which is outside the expected window.
+7. **Helpers** in `~/projects/fire-exposure/load-checks/st-a4a6/` on luminosity: `preflight.py`, `explain.py`, `mapkey_status.py`, `terminate.py`, `watch.sh`, `drain.sh`, `count.sql`, `steps.sql`, `failures.sql`, `exposure_age.sql`, the samplers `mapkey.sh` and `stats.sh` (both stopped) and `ids.env`.
+   - `watch.sh`, `drain.sh` and the SQL files take a backfill id and write nothing, so attempt 3 reuses them.
+   - The samplers write fixed log and pid paths, so attempt 3 runs sed-edited copies in `attempt3/`.
+   - The old `poll.sql` projection clamped a negative slope and under-projected. Attempt 3 uses `attempt3/poll.sql`, which is filtered by backfill id and projects max(throughput, median) (step 2 of batch 1).
+8. **Already loaded.** SP is loaded for 2020-07-01 to 2020-07-15 and for 2021-02-02, and NRT for 2026-11-17 to 2026-11-21.
+   - The rerun is idempotent: an unchanged slice sha leaves the slice untouched, including `loaded_at`, and `append_history` adds a version only when `_HISTORY_HASH_SQL` changes.
+   - The 15 July dates were computed with the pre-st-38b3 SQL. A new history version on any of them would mean the old and new SQL differ for that date. That is reported as discovered work.
+9. **Checksum** is `_HISTORY_HASH_SQL` in `src/fire_exposure/exposure.py`. The seeded dates from `random.Random(20261122).sample(days, 3)` are 2020-10-30, 2021-03-16 and 2021-04-18 (re-verified).
+10. **Wooroloo.** The point (116.31 E, 31.80 S), transformed from 4326 to 9473 with ST_Covers on `ref.postal_area`, falls in POA 6558. The batch still does the lookup itself.
+11. **`fire-exposure check --date D`** (`src/fire_exposure/cli/check.py`) exits 0 when clean, 3 on a blocking failure, 4 on advisory only, 1 on error and 2 on a usage error. Its table rows are `name severity FAIL|pass n`. The blocking checks are `srid_not_9473` and `buildings_exposed_above_poa_buildings`.
+12. **Privacy baseline.** `scripts/scan-identity` currently prints 5 lines (stories/st-445e line 54, stories/st-6527 lines 17 x3 and 32) and exits 1. That is the baseline. Tilde paths are not matched.
 
 ## Files
 
 - Changed in batch 2:
-  - `docs/ops-log.md`: new section appended after "2026-11-22 Exposure plan for a newly loaded date". The st-5424 entry is not edited.
-  - `docs/walkthroughs/27-backfill.md`: new file with H2 What changed, Why, How to check, Likely questions.
-- Read only: `src/fire_exposure/sources/firms.py`, `src/fire_exposure/areas.toml`, `src/fire_exposure/orchestration/{definitions,steps,asset_checks}.py`, `src/fire_exposure/exposure.py`, `src/fire_exposure/sql/transforms/exposure_daily.sql`, `src/fire_exposure/sql/migrations/{0801,1001,1101,1301,1601,1801}_*.sql`, `src/fire_exposure/cli/{check,hotspots}.py`, `deploy/dagster.yaml`, `deploy/compose.yaml`, `deploy/backup/backup.sh`, `docs/walkthroughs/25-first-load.md`.
-- Not changed: `src/**`, `deploy/**`, `stories/**`, `scripts/scan-identity`, and the exposure SQL.
-- Evidence on luminosity, not tracked: `~/projects/fire-exposure/load-checks/st-a4a6/`, holding helper scripts, `ids.env`, `evidence.md`, `mapkey.log`, `stats.log`, `checks/` and the EXPLAIN and digest outputs.
+  - `docs/ops-log.md`: a new section appended after "2026-11-22 Exposure transform probes the building index". No earlier entry is edited.
+  - `docs/walkthroughs/27-backfill.md`: a new file, with H2 sections What changed, Why, How to check and Likely questions.
+- Read only: `src/fire_exposure/sources/firms.py`, `src/fire_exposure/areas.toml`, `src/fire_exposure/orchestration/{definitions,steps,asset_checks}.py`, `src/fire_exposure/exposure.py`, `src/fire_exposure/sql/transforms/exposure_daily.sql`, `src/fire_exposure/load/hotspots.py`, `src/fire_exposure/cli/{check,hotspots}.py`, `src/fire_exposure/checks.toml`, `deploy/dagster.yaml`, `deploy/compose.yaml`, `deploy/backup/backup.sh`, and `docs/walkthroughs/{25-first-load,45-exposure-indexed-plan}.md`.
+- Evidence on luminosity, not tracked: `~/projects/fire-exposure/load-checks/st-a4a6/attempt3/`. New `ATTEMPT3_*` and `REMAT_*` lines are appended to `ids.env`. Attempt-2 files are never edited.
 
-## Steps
+## Batch 1: preflight, launch and first 30 partitions (task a4a6-b1-launch)
 
-### Batch 1: preflight, timing, launch and first partitions
-
-1. Fast-forward the worktree to main (guarded, no commit).
+1. Fast-forward the worktree to main if it moved (guarded, no commit).
 2. Run the read-only preflight:
-   - 4 containers up, postgis and code healthy.
-   - The deployed module has `analyze_hotspots`.
-   - Routing and costs per finding 2.
-   - No in-flight Dagster runs and schedule states unchanged.
-   - Baseline counts, disk and memory.
-3. Write the helper scripts to the evidence directory. Validate the GraphQL `terminateRuns` mutation against a zero UUID.
-4. Read mapkey_status once for the baseline. Start the mapkey sampler (60 s, transaction fields only, 48 h cap) and the docker stats sampler (15 s, our 4 containers only), each under `setsid nohup` with a pid file.
-5. Run 2021-02-02 as its own backfill, without a priority tag. Record:
-   - per-sensor slice rows and the hotspot total
-   - step durations (fetch, load, exposure)
-   - `last_analyze`, which proves the st-5424 fix ran
-   - bytes
-   - an EXPLAIN (plan only) showing whether the `exposed` part probes `hotspot_geom_gist` or a building partition index
-
-   If the exposure step takes over 1800 s, stop and do not launch the main backfill.
-6. Launch the main backfill: `--from 2020-07-01 --to 2021-06-30 --tags {"dagster/priority":"-1"}`, from the daemon container (or the webserver container if the daemon is above 250 MiB). It covers 365 partitions, including 2021-02-02 again. That rerun measures the same date with about 220 dates loaded and re-tests the unchanged-history path. Verify that 365 runs exist and carry priority -1.
-7. Watch until at least 12 partitions succeed. Report:
-   - the per-partition table
-   - the regression slope
-   - the projected total and ETA
-   - the byte estimate
-   - memory so far
+   - 4 containers up and healthy.
+   - OOMKilled and RestartCount baseline.
+   - `preflight.py` routes: SNPP and NOAA20 to SP at cost 2, MODIS to SP at cost 1, NOAA21 None, 365 days each.
+   - The transform markers.
+   - The deployed git_sha from `meta.run`.
+   - No active runs, and the schedule and sensor states.
+   - Baseline counts and the max `meta.fetch_log.id`.
+   - `attempt3/before-loaded.txt` (slices and history versions in range).
+   - Disk and memory.
+   - A plan-only EXPLAIN for 2021-02-02, which must show `building_v1_geom_idx` and no `Seq Scan on building_v1`.
+   - The `stmibsxt` step times.
+   - `terminate.py validate`.
+3. Create `attempt3/`:
+   - sampler copies with `d=` pointing at `attempt3`
+   - the new `poll.sql`
+   - `launch.sh`
+4. Take one mapkey reading as the baseline. Start both samplers under `setsid nohup`.
+5. Launch the main backfill from the daemon container (or the webserver container if the daemon is above 250 MiB): `--from 2020-07-01 --to 2021-06-30`, tagged `dagster/priority` -1. Append `ATTEMPT3_BID`, `ATTEMPT3_LAUNCHED_UTC`, `ATTEMPT3_CHECK_BID=stmibsxt` and `ATTEMPT3_RELEASE` to `ids.env`. Verify there are 365 runs over 365 distinct partitions, all with priority -1.
+6. Watch with `watch.sh` until 30 runs succeed. Then report:
+   - the per-partition step table
+   - the poll row and the projection
+   - the max exposure step
+   - bytes so far and the projection for 365
+   - memory peaks so far
+   - the July history-version check
    - the exact poll commands
+7. Apply the stop rule. If nothing trips, return with the backfill running.
 
-   Apply the stop rule now. If nothing trips, return with the backfill running.
+## Orchestrator, between batches (read only)
 
-### Orchestrator, between batches (read only)
-
-The orchestrator polls `poll.sql` about every 15 to 30 minutes with `-v bid=<MAIN_BID>`. It covers the latest run per partition for daily_assets over the range. The output columns are active, success, failed, partitions_seen, elapsed_s, median_last10_s, slope_s_per_day and projected_total_s. `projected_total_s` is elapsed time plus the sum over remaining partitions of a linear fit (intercept + slope x day index) divided by 2; it is computed only once 10 or more partitions have succeeded. The orchestrator also polls `exposure_age.sql`, which returns the oldest active transform statement in seconds and the number of such statements.
+Poll every 15 to 30 minutes:
 
 ```
-ssh luminosity 'docker exec -i fire-exposure-postgis-1 psql -U postgres -d dagster -At -F , -v bid=<MAIN_BID> < ~/projects/fire-exposure/load-checks/st-a4a6/poll.sql'
+ssh luminosity 'docker exec -i fire-exposure-postgis-1 psql -U postgres -d dagster -At -F , -v bid=<ATTEMPT3_BID> < ~/projects/fire-exposure/load-checks/st-a4a6/attempt3/poll.sql'
 ssh luminosity 'docker exec -i fire-exposure-postgis-1 psql -U postgres -d exposure -At -F , < ~/projects/fire-exposure/load-checks/st-a4a6/exposure_age.sql'
 ```
+
+The poll columns are active, success, failed, runs_total, elapsed_s, median_last10_s, latest_success_day and projected_total_s. The exposure_age columns are oldest_exposure_s and active_exposure_statements.
 
 Launch batch 2 when any of these holds:
 - active = 0
 - failed > 0
-- oldest exposure statement > 1800 s
+- oldest_exposure_s > 1800
 - projected_total_s > 86400 on two consecutive polls at least 10 minutes apart
 
-While the backfill runs, do not ship to luminosity or run `deploy/ship.sh` from any loop (other loops have st-694b and st-deb5 ready). A stack restart would kill in-flight runs.
+Expected completion is 3.5 to 5 h after launch. While the backfill runs, the ship freeze holds: no `deploy/ship.sh`, no stack restart.
 
-### Batch 2: finish, verify and document
+## Batch 2: finish, verify, document and commit (task a4a6-b2-finish)
 
-8. Load the ids from `ids.env` and re-check the fast-forward. Decide the path from the poll:
-   - **A:** active = 0 and failed = 0. Verify the load.
-   - **B:** failed > 0. Triage with redacted error classes. Retry transient failures once with a `--partitions` backfill. A deterministic defect leads to the stop procedure and needsHumanInput.
-   - **C:** a stop condition holds. Run the stop procedure and return needsHumanInput.
-   - **D:** still running with no stop condition. Report waiting.
-9. Final status:
-   - The latest run per partition is SUCCESS for all 365.
-   - Main wall duration.
-   - Per-month table of run and exposure step durations.
-   - The 10 slowest partitions.
-   - The 2021-02-02 timing run against its rerun.
-   - meta.run statuses.
-10. Coverage:
-    - SNPP, NOAA20 and MODIS SP slices = 365 each.
-    - 0 NOAA21 slices and 0 NOAA21 hotspots in range.
-    - 0 dates missing one of the three.
-    - `mart.exposure_computed` = 365.
-    - History versions per date.
-11. FIRMS cost from `meta.fetch_log` joined to `meta.run` (calls, bytes and transactions per source), the availability GETs and the raw size.
-12. Wooroloo: POA 6558, `mart.exposure_current` at radius 1000 for 2021-01-31 to 2021-02-06. At least one row must have `buildings_exposed` > 0.
-13. Re-materialize the 3 seeded dates through a Dagster backfill. Take `_HISTORY_HASH_SQL` digests per date, plus a combined digest over all 365, before and after. Per-date digests, the combined digest, history version counts and slice `loaded_at` must all be unchanged.
-14. Run `fire-exposure check` for all 365 dates under `setsid nohup`. Every exit code must be 0 or 4. Count the advisory checks.
-15. Take the final mapkey reading and stop the samplers. Record:
-    - mapkey peak and time
-    - memory and CPU peaks against mem_limit and 80% (postgis 2048/1638 MiB, code 6144/4915, webserver 512/410, daemon 512/410)
-    - the daily tick and backup outcomes
-    - disk, postgis data dir and database sizes
-    - OOMKilled and RestartCount
+1. Fast-forward to main if needed and load `ids.env`. Pick the path:
+   - **A:** done and clean.
+   - **B:** failures. Triage with kit:debugging and the redacted `failures.sql`, then retry transient ones once with a `--partitions` backfill. A deterministic defect goes to the stop procedure and NEEDS_HUMAN_INPUT.
+   - **C:** stop rule. Run the stop procedure and report NEEDS_HUMAN_INPUT.
+   - **D:** still running. Wait up to 4 h in `watch.sh` calls, then decide again, or report WAITING.
+2. Final status:
+   - Latest run per partition: 365 SUCCESS.
+   - Backfill counts, wall duration and `steps.sql` output.
+   - Per-month table and the 10 slowest dates.
+   - 2021-02-02 across jfqimhwv, stmibsxt and attempt 3.
+   - `meta.run` statuses and git_sha.
+3. Coverage:
+   - SP slices for SNPP, NOAA20 and MODIS: 365 each.
+   - NOAA21: 0 slices and 0 hotspots.
+   - 0 dates missing one of the three sensors.
+   - `mart.exposure_computed` = 365.
+   - History versions per date.
+   - Already-loaded dates compared before and after with `comm`.
+4. FIRMS cost: calls, bytes and transactions per source from `meta.fetch_log` joined to `meta.run`, and the availability GETs.
+5. Wooroloo lookup. At radius 1000, at least one date from 2021-01-31 to 2021-02-06 must have `buildings_exposed` > 0.
+6. Digests before the re-materialization: per date for the 3 seeded dates, a combined 365-date digest, history version counts and slice sha/`loaded_at`. Then re-materialize with `--partitions`, take the same digests after, and compare. All must be identical.
+7. Run `fire-exposure check` for all 365 dates under `setsid nohup`. Every exit code must be 0 or 4. Tally the advisory checks.
+8. Take the final mapkey reading and stop the samplers. Record:
+   - mapkey peak for each attempt and overall
+   - memory and CPU peaks against 80% of each limit (postgis 1638 of 2048, code 4915 of 6144, webserver 410 of 512, daemon 410 of 512 MiB)
+   - OOMKilled and RestartCount
+   - the daily tick and backup outcomes
+   - disk, data directory and database sizes
+9. Write the ops-log section, covering attempt 2, the 17:29Z release, the stmibsxt check, attempt 3 and an acceptance-criteria bullet. Write walkthrough 27.
+10. Run the privacy scans, run the two gates, and commit the two docs files.
 
-    Anything over 80% is reported as discovered work, which the orchestrator files.
-16. Write the ops-log section and walkthrough 27. Run `scripts/scan-identity` (baseline lines only) and the privacy greps.
-
-## Stop rule and stop procedure (batches 1 and 2)
+## Stop rule and stop procedure (both batches)
 
 **Stop when either holds:**
-- Any single exposure step or statement runs longer than 1800 s.
-- `projected_total_s` exceeds 86400 with 10 or more partitions succeeded (batch 2 confirms with one more poll).
+- Any exposure step or statement runs longer than 1800 s. Under the st-38b3 form the expected maximum is about 60 s, so this signals a plan regression. Take a plan-only EXPLAIN of that date first.
+- The realistic projected total exceeds 86400 s from launch with 10 or more runs succeeded (two polls at least 10 minutes apart).
 
 **Procedure:**
-1. Cancel our backfill's QUEUED runs through GraphQL, then its NOT_STARTED, STARTING and STARTED runs.
-2. Wait until none is active.
-3. `pg_cancel_backend` only orphaned transform backends, defined as backends not within 10 s after the exposure STEP_START of a still-live run.
-4. Leave meta.run rows, schedules and daily runs alone. Stop the samplers.
-5. Return needsHumanInput with:
-   - the durations table
-   - a plan-only EXPLAIN of the slowest date
-   - the candidate fix: drive the `exposed` CTE from the date's passing hotspots and probe `ref.building_v<version>_geom_idx`, or run spike st-694b first
+1. Cancel this backfill's QUEUED runs with `terminate.py <BID> queued` (GraphQL SAFE_TERMINATE).
+2. Let started runs finish (`drain.sh`, up to 60 min). Terminate them with `terminate.py <BID> started` only if their exposure statement passes 3600 s.
+3. Cancel with `pg_cancel_backend` only orphaned transform backends, meaning those with no live run.
+4. Leave `meta.run` rows, schedules, sensors and daily runs alone. Stop the samplers.
+5. Report NEEDS_HUMAN_INPUT with:
+   - the step table
+   - the EXPLAIN of the slowest date
+   - the projection
 
-   No SQL is changed in this story.
+No SQL or code is changed in this story.
 
 ## What each check proves (acceptance criteria)
 
-- **Every partition succeeds; status and duration are in the ops-log.** The latest-per-partition query shows SUCCESS = 365. The ops-log carries the backfill table, a per-month duration table and the 10 slowest partitions. Per-partition rows come from `steps.sql`, which is quoted in the Queries block.
-- **SP coverage, no NOAA-21.** The slice coverage table shows 365 per sensor for SNPP, NOAA20 and MODIS SP. The completeness query returns 0 gaps. The NOAA21 counts in `core.hotspot_slice` and `core.hotspot` are 0.
-- **Peak mapkey_status.** The maximum `current_transactions` in `mapkey.log` over the whole window, with its UTC time, plus the before and after readings.
-- **Wooroloo.** The ST_Covers lookup gives 6558, and `mart.exposure_current` at radius 1000 has `buildings_exposed` > 0 on at least one date from 2021-01-31 to 2021-02-06.
-- **Re-materialization.** Identical `_HISTORY_HASH_SQL` digests before and after for the 3 seeded dates, an identical combined 365-date digest, and no new history version.
-- **Checks.** `checks/summary.txt` has 365 dates with exit codes only 0 or 4 (no 3, no 1).
-- **Walkthrough.** `grep '^## ' docs/walkthroughs/27-backfill.md` shows the four headings in order.
-- **Privacy.** `scripts/scan-identity` prints only the baseline lines in stories/st-445e and stories/st-6527. The greps for IPv4, absolute home paths, `@`, em dash and 32-hex words return nothing for the new doc text.
+| Criterion | Proof |
+| --- | --- |
+| Every partition succeeded; status and duration in the ops-log | The backfill's runs are 365 SUCCESS and the latest run per partition in range is 365 SUCCESS. The ops-log has wall duration, a per-month table and the 10 slowest dates. |
+| SP coverage and no NOAA-21 | The slice table shows 365 SP per sensor. The completeness query returns 0. The NOAA21 counts in `core.hotspot_slice` and `core.hotspot` are 0. The docs state the route()/unavailable mechanism. |
+| Peak mapkey_status | The max `current_transactions` in the attempt-2 `mapkey.log` and in `attempt3/mapkey.log`, with UTC times, plus the before and after readings. |
+| Wooroloo | The ST_Covers lookup gives 6558, and `mart.exposure_current` at radius 1000 has `buildings_exposed` > 0 on at least one date from 2021-01-31 to 2021-02-06. |
+| Re-materialization | Identical per-date and combined digests, an unchanged history version count, and unchanged slice sha and `loaded_at` for 2020-10-30, 2021-03-16 and 2021-04-18. |
+| Checks | `attempt3/checks/summary.txt` has 365 dates with exit codes only 0 or 4. |
+| Walkthrough | `grep '^## ' docs/walkthroughs/27-backfill.md` prints What changed, Why, How to check and Likely questions, in order. |
+| Privacy | `scripts/scan-identity` prints only the 5 baseline lines. The greps over the added lines find no IPv4, `/Users/`, `/home/`, `@`, em dash or whole-word 32-hex string. |
 
 ## Risks
 
-- **Exposure growth.** Handled by the dense timing run, per-partition tracking and the linear-fit projection with the stop rule. The first partitions (July, northern dry season) are a realistic stress test.
+- **Plan regression or slow dense dates.** Handled by the EXPLAIN in the preflight, per-step tracking, the robust projection and the stop rule.
 - **Secrets.**
-  - The MAP_KEY is read only inside the code container by the helper scripts. The sampler prints only fields named `transaction*`.
-  - Error evidence is pulled with a redacting query (32-hex strings, `MAP_KEY=` and `/csv/<key>/` are replaced).
-  - Never run `docker inspect` without `-f`, `docker compose config`, or env dumps.
-- **Shared host.** Only the 4 fire-exposure containers are touched. No restarts, prune, `down`, `--remove-orphans` or `ship.sh`. susanna is untouched.
-- **Clock.** The host is on AEDT, so everything uses `date -u` and explicit UTC.
-- **Contention with the daily tick and backup.** Priority -1 lets the daily runs go first. The backup only takes AccessShare locks. Both outcomes are recorded.
+  - The MAP_KEY is read only inside the code container.
+  - The sampler prints only `transaction*` fields.
+  - Errors are pulled with the redacting `failures.sql`.
+  - No env dumps, no `docker inspect` without `-f`, no `docker compose config`.
+- **Shared host.** Only the 4 fire-exposure containers are touched. No restarts, prune, down, `--remove-orphans` or `ship.sh`. susanna is untouched.
+- **Clock.** The host is on AEDT, so everything uses `date -u`.
+- **Attempt-2 evidence.** Attempt 3 writes only to `attempt3/` and appends to `ids.env`.
 
 ## Implementation Notes
 
 - 2026-11-22T12:02:31.816Z: 2026-11-22: waits on st-5424. In st-83f8 the exposure step for a freshly loaded date ran 40 to 44 min for about 2400 to 3600 passing hotspots, against about 2 min once core.hotspot was analyzed, because the transform is planned before autovacuum analyzes the new date. This backfill loads 365 new dates into a table that grows past the 10% autoanalyze threshold, so most dates would take the slow plan, and peak fire days would take hours each. Planner note for the next attempt: after st-5424 ships, time one dense partition (for example 2021-02-02) before launching all 365, because the indexed plan probes hotspot_geom_gist across every loaded date and its cost may grow as the season accumulates; ANALYZE does not fix that.
 - 2026-11-22T15:18:54.409Z: Attempt 2 (2026-11-22) stopped by the plan's 24 h rule. Timing backfill jfqimhwv (2021-02-02, 13:43Z) succeeded: 3 SP slices, no NOAA-21 slice, 533 hotspots, exposure step 229 s, ANALYZE ran after the slice commit. Main backfill bxptqylm (2020-07-01 to 2021-06-30, 13:51Z, priority -1 on 365 runs) had 13 partitions succeeded and 0 failed when its 350 queued runs were cancelled at 15:15Z with SAFE_TERMINATE; the 2 started runs were left to finish. Exposure steps ran 516 to 963 s for 2020-07 dates at 2 concurrent runs (about 1 s per passing hotspot), so the realistic total was 35 to 90 h. The poll projection (about 11000 s) was wrong because a negative slope was clamped. The plan-only EXPLAIN shows an unindexed Nested Loop Semi Join over every building and radius even with fresh statistics; that is filed as st-38b3, and this story now depends on it. mapkey before reading: current_transactions=0, limit 5000 per 10 min. Memory peaks so far, all under 80 percent: postgis 455, code 943, webserver 130, daemon 225 MiB. Bytes: about 21 MB for 365 dates. Evidence stays in the st-a4a6 load-checks directory on luminosity (evidence.md, ids.env, steps-main-stopped.txt, explain-2021-02-02.txt, helper scripts). Next attempt: after st-38b3 ships, relaunch the full range; dates already loaded rerun idempotently, and an unchanged history version count also checks the rewrite. Restart both samplers, which stop after 48 h, and keep the mapkey peak across both attempts. Treat watch.sh exit 4 as advisory on dense dates.
 - 2026-11-22T15:41:06.666Z: Drained 2026-11-22 15:40:51Z: backfill bxptqylm ended with 15 partitions succeeded (2020-07-01 to 2020-07-15), 350 cancelled and 0 active. Exposure steps ran 516 to 1514 s; 2020-07-15 was the slowest. Peak mapkey current_transactions was 18, at 13:51:26Z, against a limit of 5000 per 10 min. Samplers were stopped at 15:40Z. The full table is in steps-main-stopped.txt in the st-a4a6 load-checks directory on luminosity. The ship freeze is lifted.
+- 2026-11-22T18:16:38.896Z: Heartbeat 18:16Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|334 STARTED|1 STARTING|1 SUCCESS|29 .
+- 2026-11-22T18:56:39.268Z: Heartbeat 18:56Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|281 STARTED|2 SUCCESS|82 .
+- 2026-11-22T19:36:39.701Z: Heartbeat 19:36Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|229 STARTED|2 SUCCESS|134 .
+- 2026-11-22T20:16:40.079Z: Heartbeat 20:16Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|175 STARTED|2 SUCCESS|188 .
+- 2026-11-22T20:56:40.497Z: Heartbeat 20:56Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|121 STARTED|1 STARTING|1 SUCCESS|242 .
+- 2026-11-22T21:36:40.922Z: Heartbeat 21:36Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|68 STARTED|2 SUCCESS|295 .
+- 2026-11-22T22:16:41.320Z: Heartbeat 22:16Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: QUEUED|18 STARTED|2 SUCCESS|345 .
+- 2026-11-22T22:56:41.634Z: Heartbeat 22:56Z (lease refresh during attempt 3). Dagster runs created since 17:40Z by status: SUCCESS|368 .
+- 2026-11-22T23:04:46.280Z: Attempt 3 complete. Backfill cxwrczyr 365 SUCCESS (16619 s); remat vyzsybdz digests unchanged; checks exit 4 on 365 dates, none blocking; Wooroloo POA 6558 19 buildings at 1 km on 2021-02-01. Docs reviewed (14 fixes) and committed as 261f9bc. Discovered work: st-3b92.
 
 ## Questions
