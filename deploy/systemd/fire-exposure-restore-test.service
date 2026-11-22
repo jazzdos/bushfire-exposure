@@ -1,0 +1,10 @@
+[Unit]
+Description=fire-exposure quarterly restore test
+OnFailure=fire-exposure-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/fire-exposure/current
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+LoadCredential=op-service-account-token:%h/.config/credstore/op-service-account-token
+ExecStart=%h/.local/lib/fire-exposure/backup/restore-test.sh --notify
