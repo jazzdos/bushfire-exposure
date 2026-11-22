@@ -4,11 +4,11 @@ title: Run the first full WA load on luminosity
 type: chore
 epic: st-06c6
 priority: P1
-depends_on: [st-66d1]
+depends_on: [st-66d1, st-d6af]
 touches: [docs/ops-log.md, data/SOURCES.md, docs/walkthroughs/25-first-load.md]
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-22
 ---
 ## Description
 
