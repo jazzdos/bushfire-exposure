@@ -1,0 +1,77 @@
+From b552bf400af118562a6b90f43e6d2ee1104b783d Mon Sep 17 00:00:00 2001
+From: jazzdos <33918812+jazzdos@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 08:22:45 +0800
+Subject: [PATCH] docs: record fire-exposure deploy on luminosity
+
+The fire-exposure stack was first deployed on 2026-11-22 by story st-66d1 of the bushfire-exposure repo. STANDARDS section 11 requires the inventory to change with a new service, container set and data path; this adds the fire-exposure stack subsection, an Exposure bullet, a Data bullet and a Repos note to inventory/luminosity.md, corrects its token sentence, adds luminosity to the fire-exposure row in inventory/projects.md, and records both in CHANGELOG.md.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CHANGELOG.md            |  4 ++++
+ inventory/luminosity.md | 18 +++++++++++++++++-
+ inventory/projects.md   |  4 ++--
+ 3 files changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 52538f4..d64efe5 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,2 +2,6 @@
+ 
++## 2026-11-22 fire-exposure deployed to luminosity
++
++- `inventory/luminosity.md` gains a `fire-exposure stack` subsection under Services (compose project `fire-exposure` with four containers, the `fire-exposure.service` and `fire-exposure-alert@.service` user units, releases under `~/projects/fire-exposure`, the `/mnt/data/fire-exposure` data root, credentials by location only, alert route), an Exposure bullet for port 3000 on the tailnet address only, and a Repos note that `~/projects/fire-exposure` holds releases, not a clone, a `/mnt/data/fire-exposure` bullet under Data, and the User-level tooling token sentence now naming the fire-exposure units; its line 1 stays `updated: 2026-11-05` because the rest of the file was not rechecked. The `fire-exposure` row in `inventory/projects.md` adds luminosity to Device(s), Repo path and Data path, with line 1 now `updated: 2026-11-22`. Inventory-only change, no STANDARDS.md edit; section 11 requires the inventory to change with a new service, container set and data path. Prepared as a patch by story st-66d1 of the bushfire-exposure repo for Jarrod to apply.
++
+ ## 2026-11-20 fire-exposure remote recorded
+diff --git a/inventory/luminosity.md b/inventory/luminosity.md
+index 2401c81..9962904 100644
+--- a/inventory/luminosity.md
++++ b/inventory/luminosity.md
+@@ -88,2 +88,14 @@ Times are host local (Australia/Melbourne) unless marked.
+ 
++### fire-exposure stack
++
++The `fire-exposure` codename's Dagster stack, first deployed 2026-11-22 at `ecbd43d` by `deploy/ship.sh` in the bushfire-exposure repo (story st-66d1). Its containers are not counted in the Media containers totals above.
++
++- Compose project `fire-exposure`, four containers: `fire-exposure-postgis-1` (PostGIS 17-3.5 pinned by digest, no published port), `fire-exposure-code-1` (Dagster code server; runs execute here), `fire-exposure-dagster-webserver-1` (Dagster UI on port 3000, the only published port) and `fire-exposure-dagster-daemon-1` (schedules, sensors and the run queue). The three Dagster containers run the image `fire-exposure:<sha>`, built on luminosity, as the login user's uid and gid.
++- User units in `~/.config/systemd/user/`, installed by `ship.sh`: `fire-exposure.service` (enabled; runs `op run --env-file .env.tpl -- docker compose -p fire-exposure -f deploy/compose.yaml up` in `~/projects/fire-exposure/current`, `Restart=on-failure`) and the `fire-exposure-alert@.service` template, its `OnFailure=` Discord alert.
++- Releases: `~/projects/fire-exposure/releases/<sha>` is a `git archive` of one main commit, not a clone; `~/projects/fire-exposure/current` points at the running release; `~/projects/fire-exposure/deploy-checks/` holds each deploy's before and after container listings. Logs go to `~/logs/fire-exposure`.
++- Data root `/mnt/data/fire-exposure` (1000:1000, 755, created 2026-11-22 with `pg/` through a root container with Jarrod's approval, the accu-tracker precedent, because sudo needs a password): `pg/` is the PostGIS data directory (999:1000, 700 after the first start), and `dagster/` holds Dagster compute logs and local artifacts.
++- Credentials: the 1Password item `fire-exposure` in the `luminosity` vault holds the five values named in the repo's `.env.tpl` (FIRMS map key, Postgres password, Discord webhook, an empty Kuma push URL, and the webserver bind address); `op run` resolves them at start, and both units read the service-account token through `LoadCredential=` from `~/.config/credstore/op-service-account-token`.
++- Alerts: a unit failure posts to Discord through `fire-exposure-alert@.service`; the Dagster run-failure sensor posts to the same webhook once story st-83f8 turns sensors on (every schedule and sensor was stopped at the first deploy). No Uptime Kuma monitor: Jarrod dropped it on 2026-11-22, and story st-d6af removes the Kuma code.
++- Backups: none yet; the nightly `pg_dump` is story st-0be7.
++
+ ### Trading units (archived)
+@@ -109,2 +121,3 @@ Six systemd units under the archived `trading` codename (`~/TradingStack/nautilu
+ - portainer (9000), flaresolverr (8191) and jellystat (3004) bind to loopback since 2026-10-20; portainer is reachable only through caddy's `admin_only` site (LAN, tailnet, loopback) since 2026-10-21
++- fire-exposure's Dagster webserver publishes port 3000 on luminosity's tailnet IPv4 only since 2026-11-22 (one listener per `ss -ltn`; the address is the `FIRE_EXPOSURE_BIND_ADDR` field of the `fire-exposure` item in the `luminosity` vault); the 2026-10-20 tailnet scan below predates it.
+ - Full tailnet TCP scan from lux on 2026-10-20 (all 65535 ports, 2 h 47 min): 16 open ports, matching the listeners bound to every interface (ssh 22, pihole 53 and its admin port 1080, caddy 80, samba 139 and 445, uptime-kuma 3002, jellyseerr 5055, bazarr 6767, radarr 7878, qbittorrent 8080, jellyfin 8096, home assistant 8123, sonarr 8989, prowlarr 9696) plus tailscaled's peer API; nothing bound to loopback showed. Record: media-server `docs/handoffs/handoff_2026-10-20_handbook-phase2-review.md`. UDP and the LAN side are unscanned.
+@@ -128,2 +141,4 @@ The `trading` codename repo lives at `~/TradingStack/nautilus`, not under `~/pro
+ 
++`~/projects/fire-exposure` is not a clone and is not counted above: it holds `git archive` releases of the bushfire-exposure repo (`fire-exposure` codename); see fire-exposure stack under Services.
++
+ ## User-level tooling
+@@ -134,3 +149,3 @@ Installed 2026-11-01 without root, so updates are manual:
+ - 1Password CLI 2.41.0 at `~/.local/bin/op`, signature verified against 1Password's code-signing key `3FEF9748469ADBE15DA7CA80AC2D62742012EA22`.
+-- The `luminosity` service account (token item `Service Account Auth Token: luminosity`, dated 2026-07-05) sees only the `luminosity` vault, the infra vault named in STANDARDS.md section 8. Its token is at `~/.config/credstore/op-service-account-token` (directory 700, file 600) for `LoadCredential=`; a transient `systemd-run --user` unit loaded it and read the vault on 2026-11-01. No unit uses it yet, and no shell environment file holds it.
++- The `luminosity` service account (token item `Service Account Auth Token: luminosity`, dated 2026-07-05) sees only the `luminosity` vault, the infra vault named in STANDARDS.md section 8. Its token is at `~/.config/credstore/op-service-account-token` (directory 700, file 600) for `LoadCredential=`; a transient `systemd-run --user` unit loaded it and read the vault on 2026-11-01. Since 2026-11-22 the `fire-exposure.service` and `fire-exposure-alert@.service` user units read it through `LoadCredential=`; no shell environment file holds it.
+ - Connection: wired `enp1s0` to the home router, NetworkManager metered flag `no (guessed)`, 2.1 TB received in 22 days of uptime to 2026-11-01. Package and data downloads run here rather than over lux's hotspot.
+@@ -142,2 +157,3 @@ Installed 2026-11-01 without root, so updates are manual:
+ - Long runs go in tmux: `wmm-d3` runs `scripts/run_d3_chain_2026-08-23.sh` (build-d3-inputs, derive, apply; launched 2026-08-24 01:28 AEST, ~16 h), `wmm-guard` is a disk-guard loop that kills the build if `/mnt/data` free space drops below 60 GB. Chain and per-stage logs are in `/mnt/data/wa-mine-monitor/reports/*-2026-08-23.log`.
++- `/mnt/data/fire-exposure` (1000:1000, 755, created 2026-11-22) is the `fire-exposure` data root: `pg/` is the PostGIS data directory and `dagster/` holds Dagster compute logs and local artifacts. Its units, containers and credentials are under the fire-exposure stack subsection in Services; the nightly `pg_dump` is not in place yet (story st-0be7).
+ 
+diff --git a/inventory/projects.md b/inventory/projects.md
+index 04e582f..83fc5cb 100644
+--- a/inventory/projects.md
++++ b/inventory/projects.md
+@@ -1,2 +1,2 @@
+-updated: 2026-11-20
++updated: 2026-11-22
+ 
+@@ -39,2 +39,2 @@ gap is intentional, not an oversight.
+ | margarine | research-code | active | lux | lux: ~/Documents/margarine | none yet | none yet | 2026-11-18 | Created 2026-11-18 from kit:brainstorming, which is still open (design not yet approved). Learning webstore for an original brand on a Shopify development store; Claude builds each piece, then walks Jarrod through it. The profile's Python toolchain does not apply (the repo's ADR 0001). Butter Goods findings in docs/research/2026-11-18-butter-goods-storefront.md. Shopify Partner account, development store and GitHub remote are pending Jarrod. |
+-| fire-exposure | research-code | active | lux | lux: ~/Documents/bushfire-exposure | github:jazzdos/bushfire-exposure | lux: ~/data/fire-exposure; luminosity: /mnt/data/fire-exposure from M4 | ? | Created 2026-11-20 from kit:brainstorming; design doc docs/plans/2026-11-20-bushfire-exposure-design.md in the repo. Folder name is bushfire-exposure; codename is fire-exposure, because `bushfire` belongs to sw-wa-bushfire-pipeline. Daily count of WA buildings exposed to active fire by postcode from NASA FIRMS, OSM buildings and ABS 2021 data in PostGIS with Dagster; Python with uv. Data root ~/data/fire-exposure on lux and /mnt/data/fire-exposure on luminosity from M4. |
++| fire-exposure | research-code | active | lux, luminosity | lux: ~/Documents/bushfire-exposure; luminosity: ~/projects/fire-exposure (git archive releases, first deployed 2026-11-22) | github:jazzdos/bushfire-exposure | lux: ~/data/fire-exposure; luminosity: /mnt/data/fire-exposure (since 2026-11-22) | ? | Created 2026-11-20 from kit:brainstorming; design doc docs/plans/2026-11-20-bushfire-exposure-design.md in the repo. Folder name is bushfire-exposure; codename is fire-exposure, because `bushfire` belongs to sw-wa-bushfire-pipeline. Daily count of WA buildings exposed to active fire by postcode from NASA FIRMS, OSM buildings and ABS 2021 data in PostGIS with Dagster; Python with uv. Data root ~/data/fire-exposure on lux and /mnt/data/fire-exposure on luminosity. Deployed to luminosity on 2026-11-22 (story st-66d1): compose project fire-exposure with four containers under the fire-exposure.service user unit; see inventory/luminosity.md. |
+-- 
+2.54.0 (Apple Git-157)
+
