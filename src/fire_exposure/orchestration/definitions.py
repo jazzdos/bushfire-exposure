@@ -1,4 +1,4 @@
-"""Dagster definitions: five assets, eight asset checks, four jobs, four
+"""Dagster definitions: six assets, eight asset checks, five jobs, four
 schedules and two sensors.
 
 The asset checks sit on `hotspots` and `exposure_daily`; the daily job selects
@@ -6,8 +6,9 @@ them with its assets. The SP catch-up job reuses the daily assets; its schedule
 requests the dates whose NRT data SP now covers. The DEA verify job is a plain
 op: it succeeds on advisory or missed outcomes and reports them as warnings and
 output metadata, so only an unexpected error fails the run and raises the alert.
-Its weekly schedule requests the tick date. The schedules and sensors ship
-stopped; a later story turns them on.
+Its weekly schedule requests the tick date. The heat mask job rebuilds the
+static heat source mask after backfills and has no schedule. The schedules and
+sensors ship stopped; a later story turns them on.
 """
 
 from collections.abc import Iterator
@@ -195,6 +196,37 @@ def exposure_daily(
         return dg.MaterializeResult(metadata=metadata)
 
 
+@dg.asset
+def static_heat_source(
+    context: dg.AssetExecutionContext,
+    database: Database,
+) -> dg.MaterializeResult[None]:
+    """Rebuild ref.static_heat_source from detection history in core.hotspot.
+
+    Run it after backfills, then recompute the mart for the affected dates.
+    """
+    with steps.failures_scrubbed(_secrets(database)):
+        with (
+            database.open_connection() as conn,
+            steps.tracked_run(
+                conn,
+                kind=steps.run_kind(context.run.tags),
+                day=None,
+                dagster_run_id=context.run.run_id,
+            ) as run,
+        ):
+            result = steps.rebuild_heat_mask(conn, run)
+        return dg.MaterializeResult(
+            metadata={
+                "meta_run_id": run.run_id,
+                "cells": result.cells,
+                "checksum": result.checksum,
+                "min_days": result.min_days,
+                "min_months": result.min_months,
+            }
+        )
+
+
 class VerifyDeaConfig(dg.Config):
     """Run config for the DEA verify op; `run_date` defaults to today (UTC)."""
 
@@ -250,13 +282,21 @@ def verify_dea_job() -> None:
     verify_dea()
 
 
-ALL_ASSETS = [abs_layers, osm_buildings, firms_raw, hotspots, exposure_daily]
+ALL_ASSETS = [
+    abs_layers,
+    osm_buildings,
+    firms_raw,
+    hotspots,
+    exposure_daily,
+    static_heat_source,
+]
 
 # Dagster infers the job's partitioning from the selected assets.
 daily_job = dg.define_asset_job(
     "daily_assets", selection=[firms_raw, hotspots, exposure_daily]
 )
 osm_job = dg.define_asset_job("osm_buildings_job", selection=[osm_buildings])
+heat_mask_job = dg.define_asset_job("heat_mask_job", selection=[static_heat_source])
 sp_catchup_job = dg.define_asset_job(
     "sp_catchup_assets", selection=[firms_raw, hotspots, exposure_daily]
 )
@@ -355,7 +395,7 @@ RESOURCES: dict[str, Any] = {
 defs = dg.Definitions(
     assets=ALL_ASSETS,
     asset_checks=[*ALL_CHECKS, *SP_CHECKS],
-    jobs=[daily_job, osm_job, sp_catchup_job, verify_dea_job],
+    jobs=[daily_job, osm_job, sp_catchup_job, verify_dea_job, heat_mask_job],
     schedules=[daily_refresh, osm_monthly, sp_catchup, verify_dea_weekly],
     sensors=[alerts.run_failure_alert],
     resources=RESOURCES,

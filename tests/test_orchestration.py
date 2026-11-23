@@ -22,6 +22,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 import exposure_helpers as eh
+from fire_exposure import heat_mask
 from fire_exposure.orchestration import definitions, steps
 from fire_exposure.orchestration.resources import Database, DataPaths
 
@@ -123,6 +124,20 @@ def test_partitions_and_asset_graph() -> None:
         "abs_layers",
         "osm_buildings",
     }
+    assert definitions.static_heat_source in definitions.ALL_ASSETS
+    heat = by_name["static_heat_source"]
+    assert heat.partitions_def is None
+    assert _dep_names(heat) == set()
+
+
+def test_heat_mask_job_selects_only_the_mask_asset() -> None:
+    assert definitions.heat_mask_job in definitions.defs.jobs
+    job = definitions.defs.resolve_job_def("heat_mask_job")
+    assert {k.to_user_string() for k in job.asset_layer.executable_asset_keys} == {
+        "static_heat_source"
+    }
+    assert len(definitions.ALL_ASSETS) == 6
+    assert len(definitions.defs.jobs or []) == 5
 
 
 def _tick(schedule: dg.ScheduleDefinition, when: datetime) -> Any:
@@ -491,6 +506,57 @@ def test_exposure_failure_marks_meta_run_failed(bare: Orch) -> None:
         "AND failed_step = 'exposure'",
     )
     assert row == 1
+
+
+@pytest.mark.db
+def test_static_heat_source_materializes_mask_and_logs_run(bare: Orch) -> None:
+    x, y = eh.X0 + 500, eh.Y0 + 500
+    with psycopg.connect(bare.dsn, autocommit=True) as conn:
+        days = [date(2026, m, d) for m in range(1, 5) for d in range(1, 6)]
+        for day in days:
+            eh.add_hotspot(conn, f"mask-{day}", x, y, day=day)
+    result = dg.materialize(
+        [definitions.static_heat_source],
+        resources=bare.resources,
+        instance=dg.DagsterInstance.ephemeral(),
+    )
+    assert result.success
+    (event,) = result.get_asset_materialization_events()
+    meta = event.materialization.metadata
+    with psycopg.connect(bare.dsn, autocommit=True) as conn:
+        checksum, count = heat_mask.mask_checksum(conn)
+    assert meta["cells"].value == 1 == count
+    assert meta["checksum"].value == checksum
+    assert _scalar(bare.dsn, "SELECT count(*) FROM ref.static_heat_source") == 1
+    row = _scalar(
+        bare.dsn,
+        "SELECT count(*) FROM meta.run WHERE kind = 'manual' "
+        "AND partition_date IS NULL AND status = 'succeeded' AND run_id = %s",
+        (meta["meta_run_id"].value,),
+    )
+    assert row == 1
+
+
+def test_static_heat_source_failure_hides_dsn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password = "pw" + uuid.uuid4().hex
+    dsn = f"postgresql://nobody:{password}@localhost:1/nonexistent"
+    monkeypatch.setenv("FIRE_EXPOSURE_DSN", dsn)
+    monkeypatch.setenv("FIRMS_MAP_KEY", "unused")
+    monkeypatch.setenv("FIRE_EXPOSURE_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("FIRE_EXPOSURE_LOG_ROOT", str(tmp_path / "logs"))
+    instance = dg.DagsterInstance.ephemeral()
+    result = dg.materialize(
+        [definitions.static_heat_source],
+        resources=definitions.RESOURCES,
+        instance=instance,
+        raise_on_error=False,
+    )
+    assert not result.success
+    logs = [dg.serialize_value(e) for e in instance.all_logs(result.run_id)]
+    assert logs
+    assert all(password not in line and dsn not in line for line in logs)
 
 
 def test_walkthrough_has_required_headings_in_order() -> None:
