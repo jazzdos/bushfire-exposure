@@ -244,12 +244,25 @@ def refresh_osm(
     opener: Callable[..., Any] | None,
     yes: bool,
     threshold_mb: float,
-) -> tuple[str, str, BuildingLoadResult]:
-    """Gate, download and load the OSM buildings.
+) -> tuple[str, str, BuildingLoadResult | None]:
+    """Resolve the newest served extract, then gate, download and load it.
 
-    Returns the report, the extract name and the load result.
+    Returns the report, the extract name and the load result. The result is
+    None when the extract is already loaded or not newer than the loaded
+    building version; the report then says nothing was downloaded, and neither
+    the size gate nor the osmium check runs.
     """
-    extract = osm.resolve_latest(opener=opener)
+    resolution = osm.resolve_served(opener=opener)
+    extract = resolution.extract
+    prefix = resolution.message()
+    with db.connect(dsn) as conn:
+        reason = osm.skip_reason(conn, extract)
+    if reason is not None:
+        return (
+            (reason if prefix is None else prefix + "\n" + reason),
+            extract.name,
+            None,
+        )
     report = budget_gate(
         [extract.url], opener=opener, yes=yes, threshold_mb=threshold_mb
     )
@@ -260,7 +273,7 @@ def refresh_osm(
             conn, extract=extract, area=area, paths=paths, get_opener=opener
         )
     result = load_buildings(dsn, pbf=landed.path)
-    return report, extract.name, result
+    return (report if prefix is None else prefix + "\n" + report), extract.name, result
 
 
 def verify_dea(
