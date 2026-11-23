@@ -551,3 +551,34 @@ Story st-3b92 changed two advisory data checks so that their failing-date count 
   4. Unit tests cover each changed threshold and reporting rule: Met. `tests/test_checks.py` covers `min_base` at 49 and 50, one-sided keys, a computed empty date, `min_dwellings`, the ratio boundary, the once-per-version rule and the newer building version.
   5. `uv run pytest -q` passes: Met. 1112 passed, 1 skipped, 3 deselected. `ruff check`, `ruff format --check` and `mypy` are clean.
   6. Walkthrough 47 exists with the four headings: Met. `docs/walkthroughs/47-advisory-check-thresholds.md`.
+
+## 2026-11-23 osm_monthly schedule started
+
+Story st-e5b7 started the Dagster schedule `osm_monthly` on luminosity after the first OSM load from st-83f8. No code was changed or shipped.
+
+- **Preflight** (17:40:39Z to 17:40:55Z, read-only).
+  - Schedule states: `daily_refresh` RUNNING (cron `17 2 * * *`), `osm_monthly` STOPPED (cron `41 3 3 * *`), `sp_catchup` STOPPED (cron `23 4 * * 0`), `verify_dea_weekly` STOPPED (cron `13 3 * * 1`). Sensor `run_failure_alert` RUNNING, the only sensor.
+  - Deployed release: `e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8` (commit e8d95bb), as expected. Main is at 4bb236e, ahead of it by docs, the st-3b92 check thresholds and the st-deb5 OSM fallback and skip.
+  - `ref.building_version` holds 1 row: version 1, `extract_date` 2026-11-21, fetched 2026-11-22 07:18Z, `row_count` 388631.
+  - Dagster runs in progress (STARTED, QUEUED, STARTING, NOT_STARTED or CANCELING): none. Run count before: 752 (CANCELED 350, FAILURE 6, SUCCESS 396).
+- **Start** at 17:41:14Z (finished 17:41:20Z, output `Started schedule osm_monthly`, exit 0). The command ran inside the Dagster daemon container, through `ssh luminosity`:
+
+  ```
+  dagster schedule start osm_monthly -w /opt/dagster/workspace.yaml -l fire_exposure
+  ```
+
+  Only `osm_monthly` was started. `--start-all` was not used, so `sp_catchup` and `verify_dea_weekly` stayed STOPPED. The luminosity clock read 17:40:36Z before the start, inside the quiet-window rule (04:00Z to 02:10Z).
+- **After** (17:41:25Z, re-read at 17:44:44Z with the same values).
+  - The schedule list shows `osm_monthly` RUNNING, `daily_refresh` RUNNING, `sp_catchup` STOPPED and `verify_dea_weekly` STOPPED. `run_failure_alert` is RUNNING.
+  - The next tick of `osm_monthly`, read from the Dagster webserver `futureTicks`, is 2026-12-03T03:41:00Z, then 2027-01-03T03:41:00Z. The next `daily_refresh` tick is unchanged at 2026-11-24T02:17:00Z.
+  - Run count after: 752 (CANCELED 350, FAILURE 6, SUCCESS 396), equal to the count before, so the start launched no run. No run is in progress.
+- **What the first tick runs.** The tick runs the code deployed on luminosity, commit e8d95bb. That code lacks the st-deb5 fallback and skip (`osm.resolve_served`, `osm.skip_reason`) unless the owner ships main before 2026-12-03T03:41Z. Shipping is not part of this story. The job `osm_buildings_job` runs with `threshold_mb` 1500.
+- **Risk findings** (optional check, read-only, nothing changed).
+  - `osm_buildings` has never run under Dagster: no run of `osm_buildings_job` exists, and the runs table holds only `daily_assets` (751 runs) and `heat_mask_job` (1 run). The OSM fetch and load ran once by CLI on 2026-11-22, so the first tick is also the first Dagster execution of that job.
+  - The code container memory limit is 6 GiB (6442450944 bytes) and its use during the check was 225.9 MiB. The entry for the first OSM load records osmium demand of about 4.1 GB at the earlier 4 GiB limit with no OOM kill, so 6 GiB leaves headroom. Runs execute in the code container.
+  - The data volume has 7.3T size, 5.0T used and 2.2T available (70%). The OSM directories are `raw/osm_buildings` 16M and `interim/osm_buildings` 947M (the 977 MB Australia extract and filtered copies).
+  - Nothing found would make the first tick fail for certain. Residual risks: the deployed code lacks the st-deb5 fallback, so if the Geofabrik latest link points at an unserved file (as on 2026-11-22, HTTP 404) the first tick fails at the HEAD check; it also lacks the skip for an extract not newer than the loaded version; and it is the first Dagster execution of the job. The `threshold_mb` of 1500 is above the 977 MB extract, so no download refusal is expected. None of this is fixed here.
+- **Acceptance criteria.**
+  1. `dagster schedule list` shows `osm_monthly` RUNNING in the deployed instance: Met. The list at 17:41:25Z and 17:44:44Z shows it RUNNING.
+  2. This entry exists with no container names, IP addresses or home paths: Met.
+  3. `scripts/scan-identity` prints no new hit from this story's files and exactly the 6 baseline lines, all in `stories/` board files: Met, read this way. The 6 lines are st-445e:54, st-6527:17 three times, st-6527:33 and st-a4a6:187. Their clearing belongs to story st-6527, which is parked for Jarrod's choice, not to this story.
