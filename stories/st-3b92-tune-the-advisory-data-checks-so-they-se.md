@@ -3,7 +3,7 @@ id: st-3b92
 title: Tune the advisory data checks so they separate normal from odd dates
 type: task
 priority: P2
-depends_on: []
+depends_on: [st-06f9]
 discovered_from: st-a4a6
 touches: [src/fire_exposure/checks.toml, src/fire_exposure/checks.py]
 exclusive: false
@@ -34,5 +34,8 @@ The st-a4a6 backfill ran `fire-exposure check --date` for all 365 dates from 202
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-11-22T23:19:34.868Z: st-06f9 (S28) resets the low_buildings_per_dwelling min_ratio in checks.toml to the 5th percentile of osm_buildings_per_dwelling over the 2020-21 range and rebuilds the heat mask. Measure the before figures for this story after st-06f9 lands, and tune from there.
+- 2026-11-22T23:47:37.965Z: 2026-11-23 from st-06f9: the 5th percentile of non-null osm_buildings_per_dwelling over 2020-07-01 to 2021-06-30 on luminosity is exactly 0 (21348 of 46143 rows are 0), so st-06f9 sets low_buildings_per_dwelling min_ratio to 0.0 as its spec says, which disables the check. This story should choose a threshold that fires (for example a percentile over non-zero ratios, or a rule for postcodes with dwellings but no OSM buildings) and state the reason.
 
 ## Questions
