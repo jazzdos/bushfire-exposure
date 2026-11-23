@@ -22,16 +22,18 @@ min_history_days = 30
 
 [checks.exposure_change_vs_previous_date]
 severity = "advisory"
-description = "Buildings exposed in a Postal Area and radius changed sharply from the previous date."
+description = "Buildings exposed in a Postal Area and radius changed sharply from the previous date. A Postal Area and radius is compared only when it has a row on both dates with at least min_base buildings exposed on each."
 [checks.exposure_change_vs_previous_date.params]
 min_ratio = 10
 min_abs_change = 500
+min_base = 50
 
 [checks.low_buildings_per_dwelling]
 severity = "advisory"
-description = "OSM buildings per ABS dwelling exposed is below the minimum, which suggests missing OSM coverage."
+description = "Reports, once per Postal Area, radius and building version, the first date on which OSM buildings per ABS dwelling exposed is below the minimum with at least min_dwellings dwellings exposed, which suggests missing OSM coverage."
 [checks.low_buildings_per_dwelling.params]
-min_ratio = 0.0
+min_ratio = 0.1
+min_dwellings = 250
 
 # Weekly DEA verification threshold (read by verify.py, not a data check):
 # a window and sensor passes when matched / firms_count is at or above this
