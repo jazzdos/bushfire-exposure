@@ -1,0 +1,42 @@
+{
+  "abs_edition": "ASGS Edition 3",
+  "bbox": {
+    "east": 116.45,
+    "north": -31.7,
+    "south": -31.9,
+    "west": 116.2
+  },
+  "building_version": {
+    "extract_date": "2026-11-21",
+    "filtered_sha256": "1e5ac5c606cb93b92d4bc74f37d7b9fc0c8f9ace27eecbb52ea01bf11fd80fc8",
+    "source_sha256": "96c8b54f512cd2133cadf54d02c352cf5d56fbeaf877ec570430dd7e7c04a43b"
+  },
+  "dates": [
+    "2021-01-31",
+    "2021-02-01",
+    "2021-02-02",
+    "2021-02-03",
+    "2021-02-04",
+    "2021-02-05",
+    "2021-02-06"
+  ],
+  "firms_sources": [
+    "VIIRS_SNPP_SP",
+    "VIIRS_NOAA20_SP",
+    "MODIS_SP"
+  ],
+  "row_counts": {
+    "firms/MODIS_SP_2021-02-01.csv": 56,
+    "firms/VIIRS_NOAA20_SP_2021-02-01.csv": 427,
+    "firms/VIIRS_NOAA20_SP_2021-02-02.csv": 17,
+    "firms/VIIRS_NOAA20_SP_2021-02-03.csv": 6,
+    "firms/VIIRS_SNPP_SP_2021-02-01.csv": 248,
+    "firms/VIIRS_SNPP_SP_2021-02-02.csv": 8,
+    "firms/VIIRS_SNPP_SP_2021-02-03.csv": 8,
+    "ref_building.csv.gz": 781,
+    "ref_mesh_block.csv.gz": 211,
+    "ref_postal_area.csv.gz": 7,
+    "ref_static_heat_source.csv.gz": 0
+  },
+  "state_code": "5"
+}
