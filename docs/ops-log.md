@@ -435,3 +435,81 @@ Story st-a4a6 loaded the 365 daily partitions from 2020-07-01 to 2021-06-30 from
   - `low_buildings_per_dwelling` fails on all 365 dates and `exposure_change_vs_previous_date` on 343 of 365. These advisory checks do not separate normal from odd dates on this season, so their thresholds need a review before anyone reads the advisory count as a signal.
   - `hotspot_count_above_p99` failed on 17 dates: 2020-11-04, 2020-11-09, 2020-11-10, 2021-04-06, 2021-04-14 to 2021-04-25 and 2021-05-04. It compares a sensor's count with the percentile over the earlier dates (291 earlier dates for 2021-04-18).
   - Evidence files stay on luminosity in `load-checks/st-a4a6/` and `load-checks/st-a4a6/attempt3/`. The ship freeze can be lifted.
+
+## 2026-11-23 Static heat-source mask built and mart recomputed
+
+Story st-7547 shipped main e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8 (previous release 32287f6) to luminosity, built the static heat-source mask twice (60 cells, the same checksum both times) and recomputed the exposure mart for all 371 dates with no FIRMS call. 368 dates gained a history version. The story changed no code, SQL, test or migration.
+
+- **Ship.**
+  - Quiet window: the live steps ran outside 02:10Z to 04:00Z, from 04:00:14Z, with no Dagster run active. Active runs: 0 after the ship, 0 at the mask precheck (04:03:23Z), 0 at the recompute precheck (04:05:07Z) and 0 at the check 10 minutes into the recompute.
+  - Ship started 04:00:52Z and ended 04:01:19Z, exit code 0. Migrations pending 0, with 12 applied and 12 migration files.
+  - The code container, the Dagster webserver and the Dagster daemon run the image for e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8. The PostGIS service was up and healthy. The code location loaded and `heat_mask_job` was listed.
+  - Schedules and sensor before and after the ship, and again after the recompute: daily_refresh RUNNING, run_failure_alert RUNNING, osm_monthly STOPPED, sp_catchup STOPPED, verify_dea_weekly STOPPED. The listings are identical.
+  - Before the ship: `ref.static_heat_source` 0 rows, `core.hotspot` 359324 rows, `core.hotspot_slice` 1113 rows (latest `loaded_at` 2026-11-23 02:20:32Z), `meta.fetch_log` 1193 rows, 2386 raw files, `mart.exposure_history_version` 371 rows, `mart.exposure_history` 46939 rows.
+- **Mask build 1 (heat_mask_job).**
+  - Dagster run 8d561683-ae5a-4eba-b51f-0aafe5d464bd launched 04:03:23Z, status SUCCESS. `meta.run` 0d74a8da-7a48-4d96-95ae-350ceb8ce25b, kind manual, succeeded, 04:03:37Z to 04:03:39Z.
+  - Cells 60, thresholds min_days 16 and min_months 3, checksum b016728e73e983b652ecc67618265f0df30817c6c21aee106eb34427f2a5bd63. Cells with SP type 2 evidence in `reason`: 31.
+  - Walkthrough 28 predicted 60 cells and 31 with type 2 on the same history. Both figures match, although the build ran on 359324 `core.hotspot` rows against the 356916 of that dry run (the extra 2408 rows are the NRT date 2026-11-22).
+  - Cell `-1575_-2305` (Karratha) is masked. Cell `-1490_-3684` is absent: it was the near miss at 15 days in walkthrough 28. An independent run of the checksum statement against `ref.static_heat_source` gave the same hash and 60 rows.
+- **Mask build 2 (CLI).**
+  - `fire-exposure ref build-heat-mask` ran 04:03:57Z to 04:03:59Z, `meta.run` ebcd6682-d071-4730-b724-89e617d4185b, kind manual, succeeded. Output: `static heat source: 60 cells (min_days 16, min_months 3) | checksum: b016728e73e983b652ecc67618265f0df30817c6c21aee106eb34427f2a5bd63`.
+  - The checksum equals build 1 and the cell lists are identical (60 cells). `core.hotspot` is 359324 rows before, between and after the two builds.
+- **Recompute.**
+  - Method: one `fire-exposure exposure --date D --profile default` per date in the code container, one date at a time, with `default` as the only profile. No Dagster backfill was used, so no run triggered the failure alert.
+  - Dates: 371. That is the 365 season dates 2020-07-01 to 2021-06-30 and 6 NRT dates already in `mart.exposure_current`, 2026-11-17 to 2026-11-22.
+  - Started 04:05:07Z, ended 04:23:42Z, wall time 1115 s (sum of per-date times 1113 s). Per-date median 2 s, longest 20 s.
+  - Dates ok 371, retried once 0, failed 0. stderr was empty. `meta.run` since the start: 371 manual runs, all succeeded, for 371 distinct dates.
+- **No FIRMS fetch.**
+
+  | Measure | Before | After |
+  | --- | --- | --- |
+  | `meta.fetch_log` rows, max id | 1193, 1193 | 1193, 1193 |
+  | Raw files | 2386 | 2386 |
+  | `core.hotspot_slice` rows, max `loaded_at` | 1113, 2026-11-23 02:20:32Z | 1113, 2026-11-23 02:20:32Z |
+  | `core.hotspot` rows | 359324 | 359324 |
+
+  - Recompute `meta.run` rows with a fetch step: 0. No FIRMS call was made.
+- **Effect on history.**
+  - Dates changed: 368 (season 362, NRT 6). Dates unchanged: 3 (2021-05-04, 2021-05-23, 2021-05-29), still on version 1.
+  - `mart.exposure_history_version`: 371 rows before, 739 after, 368 versions added, equal to the dates changed. `mart.exposure_history`: 46939 rows before, 86077 after, 39138 rows added.
+  - Season dates (365): 3 with 1 version, 362 with 2. NRT dates (6): 0 with 1 version, 6 with 2.
+  - `mart.exposure_current` default profile: 46939 rows before (season 46519, NRT 420), 39291 after (season 38897, NRT 394).
+  - Date 2021-02-07: 17 rows before, 0 after. 20 of the 21 hotspots that day lie in masked cells and the other one yields no row (reason not examined). History version 2 for that date is empty and the date is not in `mart.exposure_current`, which now has 370 dates.
+  - At 1000 m, summed over Postal Area rows:
+
+    | Measure | Before | After |
+    | --- | --- | --- |
+    | Buildings exposed | 210572 (season 207165, NRT 3407) | 111582 (season 109906, NRT 1676) |
+    | Hotspots | 9557 (season 9299, NRT 258) | 5119 (season 5006, NRT 113) |
+
+    A hotspot near two Postal Areas counts once per Postal Area in the hotspot sums.
+  - The ten dates with the largest hotspot reduction at 1000 m:
+
+    | Date | Hotspots before | Hotspots after |
+    | --- | --- | --- |
+    | 2026-11-17 | 50 | 11 |
+    | 2020-09-15 | 95 | 57 |
+    | 2021-06-22 | 43 | 5 |
+    | 2020-11-28 | 39 | 4 |
+    | 2020-12-02 | 37 | 4 |
+    | 2020-11-20 | 40 | 8 |
+    | 2020-08-08 | 32 | 1 |
+    | 2021-05-15 | 48 | 18 |
+    | 2020-11-26 | 43 | 15 |
+    | 2021-03-23 | 35 | 7 |
+- **Wooroloo.** Postal Area 6558 at 1 km on 2021-02-01: 19 buildings exposed and 7 hotspots before, 19 and 7 after. The figure did not change. The 7 hotspots within 1 km of buildings in the area pass the mask and no masked cell lies within 1 km of any building in 6558. 12 hotspots on that date lie in masked cells elsewhere. Version 2 was appended for the date because other Postal Areas changed, and history versions 1 and 2 both read 19 and 7.
+- **Acceptance criteria.**
+  1. Mask cells and checksum recorded: Met. 60 cells, checksum b016728e73e983b652ecc67618265f0df30817c6c21aee106eb34427f2a5bd63, 31 cells with type 2 evidence.
+  2. Second rebuild gives the same checksum, both runs recorded: Met. Dagster run 8d561683-ae5a-4eba-b51f-0aafe5d464bd with `meta.run` 0d74a8da-7a48-4d96-95ae-350ceb8ce25b, and CLI `meta.run` ebcd6682-d071-4730-b724-89e617d4185b, both b016728e.
+  3. Every date recomputed after the rebuild with no FIRMS fetch: Met. 371 of 371 dates ok, 0 fetch steps, `meta.fetch_log`, raw files, slices and `core.hotspot` unchanged.
+  4. Dates changed and versions added recorded: Met. 368 dates changed (362 season, 6 NRT), 368 versions added, 3 dates unchanged.
+  5. Wooroloo before and after recorded: Met. 19 and 7 before, 19 and 7 after, with the reason.
+  6. Walkthrough 46 exists with the four headings: Met. `docs/walkthroughs/46-heat-mask-live.md`.
+  7. `scripts/scan-identity` adds no lines beyond the baseline: Met. The scan output in the worktree equals the 7 lines present at base commit e8d95bb, all in board files under stories/. This story adds none, and the st-06f9 line has been removed from the board through the story CLI.
+- **Follow-ups.**
+  - st-3b92 can now measure the advisory thresholds on the post-mask mart.
+  - The mask grows with the history, so rebuild it after each backfill and then recompute the affected dates.
+  - The percentile that set `low_buildings_per_dwelling` was taken on the pre-mask mart (walkthrough 28) and was not retaken here.
+  - Cell `-1490_-3684` stays unmasked at 15 days with min_days 16. No threshold was changed.
+  - The ship freeze can be lifted.
+  - Scratch evidence stays on luminosity in `load-checks/st-7547/`.
