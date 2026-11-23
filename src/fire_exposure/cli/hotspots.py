@@ -277,6 +277,16 @@ def _load(
             )
 
 
+def load_landed(
+    conn: psycopg.Connection[Any],
+    run: runlog.Run,
+    request: Request,
+    paths: Paths,
+) -> None:
+    """Load the newest landed FIRMS body for each requested sensor."""
+    _load(conn, run, request, paths)
+
+
 def _scrub(err: BaseException, secrets: Sequence[str]) -> str:
     text = str(err) or type(err).__name__
     for secret in secrets:
