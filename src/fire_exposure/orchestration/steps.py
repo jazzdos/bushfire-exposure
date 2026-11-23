@@ -13,7 +13,7 @@ import dagster as dg
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from fire_exposure import budget, catchup, db, landing, runlog, verify
+from fire_exposure import budget, catchup, db, heat_mask, landing, runlog, verify
 from fire_exposure.cli import hotspots as cli_hotspots
 from fire_exposure.config import Paths
 from fire_exposure.exposure import DEFAULT_PROFILE, ExposureResult, compute_exposure
@@ -76,7 +76,7 @@ def failures_scrubbed(secrets: Sequence[str]) -> Iterator[None]:
 
 @contextlib.contextmanager
 def tracked_run(
-    conn: psycopg.Connection[Any], *, kind: str, day: date, dagster_run_id: str
+    conn: psycopg.Connection[Any], *, kind: str, day: date | None, dagster_run_id: str
 ) -> Iterator[runlog.Run]:
     """Record a `meta.run` row for the body, closing it as succeeded or failed."""
     run = runlog.start(conn, kind, day)
@@ -180,6 +180,14 @@ def compute_daily(
     """Compute one UTC day of exposure under the default filter profile."""
     with runlog.step(run, "exposure"):
         return compute_exposure(conn, run, day, profile=DEFAULT_PROFILE)
+
+
+def rebuild_heat_mask(
+    conn: psycopg.Connection[Any], run: runlog.Run
+) -> heat_mask.HeatMaskResult:
+    """Rebuild ref.static_heat_source from the detection history."""
+    with runlog.step(run, "heat_mask"):
+        return heat_mask.build_heat_mask(conn, run)
 
 
 def budget_gate(

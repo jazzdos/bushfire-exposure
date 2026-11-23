@@ -1,5 +1,6 @@
 """Tests for the SQL data checks: config loading, exit codes and each check."""
 
+import dataclasses
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -41,7 +42,7 @@ EXPECTED = {
         ADVISORY,
         {"min_ratio": 10, "min_abs_change": 500},
     ),
-    "low_buildings_per_dwelling": (ADVISORY, {"min_ratio": 0.3}),
+    "low_buildings_per_dwelling": (ADVISORY, {"min_ratio": 0.0}),
 }
 
 
@@ -562,6 +563,15 @@ def test_change_check_returns_nothing_when_the_current_date_is_not_computed(
 # --- 6. low_buildings_per_dwelling ------------------------------------------
 
 
+def _run_low_ratio(conn: psycopg.Connection[Any]) -> CheckResult:
+    # The shipped min_ratio is a reset threshold that can be 0, which never
+    # fires, so these cases pin their own value to test the SQL.
+    check = dataclasses.replace(
+        _check("low_buildings_per_dwelling"), params={"min_ratio": 0.3}
+    )
+    return run_check(conn, check, DAY)
+
+
 def test_low_ratio_check_flags_only_low_non_null_ratios(
     conn: psycopg.Connection[Any], version: int
 ) -> None:
@@ -569,7 +579,7 @@ def test_low_ratio_check_flags_only_low_non_null_ratios(
     _insert_daily(conn, DAY, version, "6001", 1000, 10, dwellings=100.0, ratio=0.1)
     _insert_daily(conn, DAY, version, "6002", 1000, 50, dwellings=100.0, ratio=0.5)
     _insert_daily(conn, DAY, version, "6003", 1000, 0, dwellings=0.0, ratio=None)
-    result = _run(conn, "low_buildings_per_dwelling")
+    result = _run_low_ratio(conn)
     assert result.columns == (
         "poa_code_2021",
         "radius_m",
@@ -586,7 +596,7 @@ def test_low_ratio_check_passes_on_healthy_ratios(
     _mark_computed(conn, DAY, version)
     _insert_daily(conn, DAY, version, "6002", 1000, 50, dwellings=100.0, ratio=0.5)
     _insert_daily(conn, DAY, version, "6003", 1000, 0, dwellings=0.0, ratio=None)
-    assert _run(conn, "low_buildings_per_dwelling").rows == ()
+    assert _run_low_ratio(conn).rows == ()
 
 
 # --- run_checks -------------------------------------------------------------
