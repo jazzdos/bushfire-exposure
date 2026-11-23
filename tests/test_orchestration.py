@@ -284,6 +284,34 @@ def test_abs_layers_refuses_over_threshold_without_get(tmp_path: Path) -> None:
     assert "refusing to download" in logs
 
 
+def test_osm_buildings_materializes_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def skipped(*args: object, **kwargs: object) -> tuple[str, str, None]:
+        return "skipping: nothing downloaded", "australia-261121.osm.pbf", None
+
+    monkeypatch.setattr(steps, "refresh_osm", skipped)
+    result = dg.materialize(
+        [definitions.osm_buildings],
+        resources={
+            "database": Database(dsn="host=unused"),
+            "paths": DataPaths(
+                data_root=str(tmp_path / "data"), log_root=str(tmp_path / "logs")
+            ),
+            "opener": None,
+        },
+        instance=dg.DagsterInstance.ephemeral(),
+    )
+    assert result.success
+    events = result.get_asset_materialization_events()
+    assert len(events) == 1
+    metadata = events[0].materialization.metadata
+    assert {k: v.value for k, v in metadata.items()} == {
+        "extract": "australia-261121.osm.pbf",
+        "action": "skipped",
+    }
+
+
 def test_orchestration_has_no_sql() -> None:
     pattern = re.compile(r"(?<![A-Za-z_])(SELECT|INSERT|DELETE)(?![A-Za-z_])")
     scanned = set()

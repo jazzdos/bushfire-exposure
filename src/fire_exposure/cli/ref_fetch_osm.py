@@ -49,11 +49,15 @@ def register(app: typer.Typer) -> None:
             typer.echo(f"unknown area {area!r}; known areas: {known}", err=True)
             raise typer.Exit(code=2)
         try:
-            extract = osm.resolve_latest(opener=HEAD_OPENER)
+            resolution = osm.resolve_served(opener=HEAD_OPENER)
         except FetchError as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(code=1) from exc
-        typer.echo(f"latest extract: {extract.name}")
+        extract = resolution.extract
+        typer.echo(f"latest extract: {resolution.latest.name}")
+        unserved = resolution.message()
+        if unserved is not None:
+            typer.echo(unserved)
         try:
             estimate = budget.estimate(
                 [extract.url], head=lambda u: budget.head(u, opener=HEAD_OPENER)
@@ -83,6 +87,10 @@ def register(app: typer.Typer) -> None:
         paths = Paths.from_env()
         conn = connect(dsn)
         try:
+            reason = osm.skip_reason(conn, extract)
+            if reason is not None:
+                typer.echo(reason)
+                return
             landed, version_id = osm.fetch_osm(
                 conn,
                 extract=extract,

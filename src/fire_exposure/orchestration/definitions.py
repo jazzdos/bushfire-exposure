@@ -88,6 +88,8 @@ def osm_buildings(
             threshold_mb=config.threshold_mb,
         )
         context.log.info(report)
+        if result is None:
+            return dg.MaterializeResult(metadata={"extract": name, "action": "skipped"})
         return dg.MaterializeResult(
             metadata={
                 "extract": name,

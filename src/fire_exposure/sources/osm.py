@@ -4,7 +4,11 @@ The steps, in order:
 
 1. Resolve `australia-latest.osm.pbf` to the dated file name with a HEAD that
    does not follow redirects, so the dated name (and not the moving `-latest`
-   alias) is what gets downloaded, checksummed and logged.
+   alias) is what gets downloaded, checksummed and logged. The alias can
+   point at a file that is not yet served, so the dated file and its `.md5`
+   are probed with HEAD; on a 404 the dated names for up to seven earlier
+   days are tried, newest first, and the first one served in full is used.
+   Any other status stops the run without a fallback.
 2. Download the dated file to the interim tree and verify its md5 against the
    `.md5` file published beside it.
 3. Read the extract date from the PBF header option
@@ -40,6 +44,7 @@ from fire_exposure.http import FetchError, fetch, redact
 from fire_exposure.landing import LandedFile, record_fetch, store_raw
 from fire_exposure.sources.firms import Area, Bbox
 
+FALLBACK_DAYS: Final = 7
 GEOFABRIK_DIR: Final = "https://download.geofabrik.de/australia-oceania/australia/"
 LATEST_URL: Final = GEOFABRIK_DIR + "australia-latest.osm.pbf"
 DATASET: Final = "osm_buildings"
@@ -148,6 +153,130 @@ def resolve_latest(
             return Extract(url=target, md5_url=target + ".md5", name=name)
         url = target
     raise FetchError(f"HEAD {redact(LATEST_URL)} found no dated file in 3 hops")
+
+
+def name_date(name: str) -> datetime.date:
+    """Return the date in a dated extract name such as `australia-261121.osm.pbf`."""
+    if not _DATED_NAME.fullmatch(name):
+        raise OsmError(f"not a dated extract name: {name}")
+    stamp = name.split("-", 1)[1][:6]
+    return datetime.date(2000 + int(stamp[:2]), int(stamp[2:4]), int(stamp[4:6]))
+
+
+def extract_for_name(name: str) -> Extract:
+    """Build the `Extract` for a dated file name in the Geofabrik directory."""
+    return Extract(
+        url=GEOFABRIK_DIR + name, md5_url=GEOFABRIK_DIR + name + ".md5", name=name
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    """The served extract, what `-latest` pointed at, and what was unserved."""
+
+    extract: Extract
+    latest: Extract
+    unserved: tuple[tuple[str, int], ...]
+
+    @property
+    def fell_back(self) -> bool:
+        return self.extract != self.latest
+
+    def message(self) -> str | None:
+        """Describe the unserved files, or None when nothing was unserved."""
+        if not self.unserved:
+            return None
+        files = ", ".join(f"{name} (HTTP {code})" for name, code in self.unserved)
+        return f"unserved extract: {files}; using {self.extract.name}"
+
+
+def resolve_served(
+    *,
+    opener: Callable[..., Any] | None = None,
+    timeout: float = 60,
+    days: int = FALLBACK_DAYS,
+) -> Resolution:
+    """Resolve `-latest` to the newest extract whose file and md5 are served.
+
+    The latest target is probed first, then the names for 1 to `days` earlier
+    calendar days, newest first. Only a 404 moves on to an older name.
+
+    Raises:
+        FetchError: `resolve_latest` fails, a probe answers with a status
+            other than 200 or 404, a probe fails on the network, or no
+            candidate is served.
+    """
+    open_url = opener if opener is not None else _default_head_opener()
+    latest = resolve_latest(opener=open_url, timeout=timeout)
+    latest_date = name_date(latest.name)
+    candidates = [latest] + [
+        extract_for_name(
+            f"australia-{latest_date - datetime.timedelta(days=back):%y%m%d}.osm.pbf"
+        )
+        for back in range(1, days + 1)
+    ]
+    unserved: list[tuple[str, int]] = []
+    first_url = ""
+    for candidate in candidates:
+        failed_url = candidate.url
+        failed_name = candidate.name
+        status, _ = _location_of(candidate.url, open_url, timeout)
+        if status == 200:
+            failed_url = candidate.md5_url
+            failed_name = candidate.name + ".md5"
+            status, _ = _location_of(candidate.md5_url, open_url, timeout)
+            if status == 200:
+                return Resolution(
+                    extract=candidate, latest=latest, unserved=tuple(unserved)
+                )
+        if status != 404:
+            raise FetchError(
+                f"HEAD {redact(failed_url)} failed: HTTP {status}", status=status
+            )
+        if not unserved:
+            first_url = failed_url
+        unserved.append((failed_name, status))
+    first_status = unserved[0][1]
+    raise FetchError(
+        f"HEAD {redact(first_url)} failed: HTTP {first_status};"
+        f" no extract in the {days} days before {latest.name} is served",
+        status=first_status,
+    )
+
+
+def skip_reason(conn: psycopg.Connection[Any], extract: Extract) -> str | None:
+    """Return why `extract` need not be downloaded, or None when it should be.
+
+    Only a finished load counts: a `ref.building_version` row whose
+    `row_count` is still NULL means the fetch ran but the load did not, so it
+    neither marks the extract as fetched nor sets the newest loaded date, and
+    a rerun fetches and loads again (both steps are idempotent on the digests).
+
+    The header date of a file named D is D or D minus 1, so a name date at or
+    below the newest loaded `extract_date` can only be older than or equal to
+    what is loaded, and such a file is never fetched. A refetch of the same
+    file is caught by the `meta.fetch_log` row whose filtered digest belongs to
+    a loaded version.
+    """
+    logged = conn.execute(
+        "SELECT 1 FROM meta.fetch_log f"
+        " JOIN ref.building_version v ON v.filtered_sha256 = f.sha256"
+        " WHERE f.dataset = %s AND f.url_redacted = %s"
+        " AND v.row_count IS NOT NULL LIMIT 1",
+        (DATASET, redact(extract.url)),
+    ).fetchone()
+    if logged is not None:
+        return f"skipping {extract.name}: already fetched; nothing downloaded"
+    row = conn.execute(
+        "SELECT max(extract_date) FROM ref.building_version WHERE row_count IS NOT NULL"
+    ).fetchone()
+    newest = row[0] if row is not None else None
+    if newest is not None and name_date(extract.name) <= newest:
+        return (
+            f"skipping {extract.name}: not newer than the loaded building version"
+            f" (extract_date {newest.isoformat()}); nothing downloaded"
+        )
+    return None
 
 
 def require_osmium() -> str:

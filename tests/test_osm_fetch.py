@@ -19,6 +19,7 @@ from fire_exposure.cli import build_app, ref_fetch_osm
 from fire_exposure.config import Paths
 from fire_exposure.db import connect, migrate
 from fire_exposure.http import FetchError
+from fire_exposure.orchestration import steps
 from fire_exposure.source_register import read_rows
 from fire_exposure.sources import osm
 from fire_exposure.sources.firms import load_areas
@@ -414,7 +415,9 @@ class CliHeadOpener:
         self.urls.append(request.full_url)
         if request.full_url == osm.LATEST_URL:
             raise redirect_error(request.full_url, 307, DATED_URL)
-        assert request.full_url == DATED_URL
+        assert request.full_url in (DATED_URL, DATED_URL + ".md5")
+        if request.full_url == DATED_URL + ".md5":
+            return FakeResponse()
         return FakeResponse(headers={"Content-Length": "1000000000"})
 
 
@@ -534,6 +537,411 @@ def test_cli_unknown_area_exits_2(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code == 2
     assert "wa" in result.output
     assert head.urls == [] and get.urls == []
+
+
+def _dated(name: str) -> str:
+    return osm.GEOFABRIK_DIR + name
+
+
+def _served_answers(
+    latest: str, *, served: tuple[str, ...] = (), pbf_only: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Answers for a latest redirect, files served in full, and pbf-only files."""
+    answers: dict[str, Any] = {
+        osm.LATEST_URL: redirect_error(osm.LATEST_URL, 307, _dated(latest))
+    }
+    for name in served:
+        answers[_dated(name)] = FakeResponse()
+        answers[_dated(name) + ".md5"] = FakeResponse()
+    for name in pbf_only:
+        answers[_dated(name)] = FakeResponse()
+    return answers
+
+
+def test_resolve_served_latest_target_served() -> None:
+    name = "australia-261121.osm.pbf"
+    answers = _served_answers(name, served=(name,))
+    resolution = osm.resolve_served(opener=head_opener(answers))
+    assert resolution.extract.name == name
+    assert resolution.extract == resolution.latest
+    assert resolution.unserved == ()
+    assert resolution.message() is None
+    assert not resolution.fell_back
+
+
+def test_resolve_served_falls_back_when_latest_pbf_is_404() -> None:
+    answers = _served_answers(
+        "australia-261121.osm.pbf", served=("australia-261120.osm.pbf",)
+    )
+    resolution = osm.resolve_served(opener=head_opener(answers))
+    assert resolution.extract.name == "australia-261120.osm.pbf"
+    assert resolution.extract.url == _dated("australia-261120.osm.pbf")
+    assert resolution.extract.md5_url == _dated("australia-261120.osm.pbf.md5")
+    assert resolution.latest.name == "australia-261121.osm.pbf"
+    assert resolution.fell_back
+    assert resolution.unserved == (("australia-261121.osm.pbf", 404),)
+    assert resolution.message() == (
+        "unserved extract: australia-261121.osm.pbf (HTTP 404);"
+        " using australia-261120.osm.pbf"
+    )
+
+
+def test_resolve_served_incident_shape_lands_two_days_back() -> None:
+    answers = _served_answers(
+        "australia-261121.osm.pbf",
+        served=("australia-261119.osm.pbf",),
+        pbf_only=("australia-261120.osm.pbf",),
+    )
+    resolution = osm.resolve_served(opener=head_opener(answers))
+    assert resolution.extract.name == "australia-261119.osm.pbf"
+    assert resolution.message() == (
+        "unserved extract: australia-261121.osm.pbf (HTTP 404),"
+        " australia-261120.osm.pbf.md5 (HTTP 404);"
+        " using australia-261119.osm.pbf"
+    )
+
+
+def test_resolve_served_latest_md5_404_falls_back() -> None:
+    answers = _served_answers(
+        "australia-261121.osm.pbf",
+        served=("australia-261120.osm.pbf",),
+        pbf_only=("australia-261121.osm.pbf",),
+    )
+    resolution = osm.resolve_served(opener=head_opener(answers))
+    assert resolution.extract.name == "australia-261120.osm.pbf"
+    assert resolution.message() == (
+        "unserved extract: australia-261121.osm.pbf.md5 (HTTP 404);"
+        " using australia-261120.osm.pbf"
+    )
+
+
+def test_resolve_served_gives_up_after_seven_days_back() -> None:
+    calls: list[str] = []
+    answers = _served_answers("australia-261121.osm.pbf")
+    with pytest.raises(FetchError) as info:
+        osm.resolve_served(opener=head_opener(answers, calls))
+    assert _dated("australia-261121.osm.pbf") in str(info.value)
+    assert "HTTP 404" in str(info.value)
+    assert info.value.status == 404
+    assert _dated("australia-261114.osm.pbf") in calls
+    assert not any("australia-261113" in url for url in calls)
+
+
+def test_resolve_served_503_raises_at_once() -> None:
+    calls: list[str] = []
+    answers = _served_answers("australia-261121.osm.pbf", served=())
+    answers[_dated("australia-261121.osm.pbf")] = redirect_error(
+        _dated("australia-261121.osm.pbf"), 503, None
+    )
+    with pytest.raises(FetchError) as info:
+        osm.resolve_served(opener=head_opener(answers, calls))
+    assert info.value.status == 503
+    assert not any("australia-261120" in url for url in calls)
+
+
+def test_resolve_served_crosses_a_month_boundary() -> None:
+    answers = _served_answers(
+        "australia-261201.osm.pbf", served=("australia-261130.osm.pbf",)
+    )
+    resolution = osm.resolve_served(opener=head_opener(answers))
+    assert resolution.extract.name == "australia-261130.osm.pbf"
+
+
+def test_name_date() -> None:
+    assert osm.name_date("australia-261121.osm.pbf") == datetime.date(2026, 11, 21)
+    with pytest.raises(osm.OsmError):
+        osm.name_date("australia-latest.osm.pbf")
+
+
+def _log_fetch(conn: psycopg.Connection[Any], url: str, sha256: str = "b" * 64) -> None:
+    conn.execute(
+        "INSERT INTO meta.fetch_log"
+        " (dataset, as_of, url_redacted, path, sha256, bytes)"
+        " VALUES (%s, %s, %s, %s, %s, %s)",
+        (osm.DATASET, "20261120T212051Z", url, "x", sha256, 1),
+    )
+
+
+def _version(
+    conn: psycopg.Connection[Any], day: datetime.date, *, loaded: bool = True
+) -> None:
+    version_id = osm.insert_building_version(
+        conn, extract_date=day, source_sha256="a" * 64, filtered_sha256="b" * 64
+    )
+    if loaded:
+        conn.execute(
+            "UPDATE ref.building_version SET row_count = 1 WHERE version_id = %s",
+            (version_id,),
+        )
+
+
+@pytest.mark.db
+def test_skip_reason_empty_table_is_none(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    extract = osm.extract_for_name("australia-261121.osm.pbf")
+    assert osm.skip_reason(conn, extract) is None
+
+
+@pytest.mark.db
+def test_skip_reason_not_newer_than_loaded_version(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 21))
+    same = osm.skip_reason(conn, osm.extract_for_name("australia-261121.osm.pbf"))
+    assert same is not None
+    assert (
+        "not newer than the loaded building version (extract_date 2026-11-21)" in same
+    )
+    assert "nothing downloaded" in same
+    assert osm.skip_reason(conn, osm.extract_for_name("australia-261120.osm.pbf"))
+    assert (
+        osm.skip_reason(conn, osm.extract_for_name("australia-261122.osm.pbf")) is None
+    )
+
+
+@pytest.mark.db
+def test_skip_reason_older_version_does_not_skip(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 20))
+    assert (
+        osm.skip_reason(conn, osm.extract_for_name("australia-261121.osm.pbf")) is None
+    )
+
+
+@pytest.mark.db
+def test_skip_reason_already_fetched(db_dsn: str) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    extract = osm.extract_for_name("australia-261121.osm.pbf")
+    _version(conn, datetime.date(2026, 11, 20))
+    _log_fetch(conn, extract.url)
+    assert osm.skip_reason(conn, extract) == (
+        "skipping australia-261121.osm.pbf: already fetched; nothing downloaded"
+    )
+
+
+@pytest.mark.db
+def test_skip_reason_failed_load_is_retried(db_dsn: str) -> None:
+    """A fetch whose load never finished (row_count NULL) must not be skipped."""
+    conn = connect(db_dsn)
+    migrate(conn)
+    extract = osm.extract_for_name("australia-261121.osm.pbf")
+    _version(conn, datetime.date(2026, 11, 21), loaded=False)
+    _log_fetch(conn, extract.url)
+    assert osm.skip_reason(conn, extract) is None
+    conn.execute("UPDATE ref.building_version SET row_count = 1")
+    assert osm.skip_reason(conn, extract) is not None
+
+
+class ServedHeadOpener:
+    """HEAD opener: latest redirects to `redirect_to`; only `served` URLs answer 200."""
+
+    def __init__(self, redirect_to: str, served: set[str]) -> None:
+        self.redirect_to = redirect_to
+        self.served = served
+        self.urls: list[str] = []
+
+    def __call__(self, request: urllib.request.Request, timeout: float = 60) -> Any:
+        assert request.get_method() == "HEAD"
+        self.urls.append(request.full_url)
+        if request.full_url == osm.LATEST_URL:
+            raise redirect_error(request.full_url, 307, self.redirect_to)
+        if request.full_url in self.served:
+            return FakeResponse(headers={"Content-Length": "1000"})
+        raise redirect_error(request.full_url, 404, None)
+
+
+def _served_set(*names: str) -> set[str]:
+    return {_dated(n) + suffix for n in names for suffix in ("", ".md5")}
+
+
+def test_cli_falls_back_and_logs_unserved_extract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FIRE_EXPOSURE_DSN", raising=False)
+    head = ServedHeadOpener(
+        _dated("australia-261121.osm.pbf"), _served_set("australia-261120.osm.pbf")
+    )
+    get = CliGetOpener()
+    monkeypatch.setattr(ref_fetch_osm, "HEAD_OPENER", head)
+    monkeypatch.setattr(ref_fetch_osm, "GET_OPENER", get)
+    result = CliRunner().invoke(build_app(), ["ref", "fetch-osm"])
+    assert result.exit_code == 2
+    assert (
+        "unserved extract: australia-261121.osm.pbf (HTTP 404);"
+        " using australia-261120.osm.pbf" in result.output.splitlines()
+    )
+    assert _dated("australia-261120.osm.pbf") in head.urls
+    assert get.urls == []
+
+
+def test_cli_nothing_served_exits_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FIRE_EXPOSURE_DSN", raising=False)
+    head = ServedHeadOpener(_dated("australia-261121.osm.pbf"), set())
+    get = CliGetOpener()
+    monkeypatch.setattr(ref_fetch_osm, "HEAD_OPENER", head)
+    monkeypatch.setattr(ref_fetch_osm, "GET_OPENER", get)
+    result = CliRunner().invoke(build_app(), ["ref", "fetch-osm"])
+    assert result.exit_code == 1
+    assert "australia-261121.osm.pbf" in result.output
+    assert "HTTP 404" in result.output
+    assert get.urls == []
+
+
+def _cli_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FIRE_EXPOSURE_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("FIRE_EXPOSURE_LOG_ROOT", str(tmp_path / "logs"))
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "stored", [datetime.date(2026, 11, 19), datetime.date(2026, 11, 20)]
+)
+def test_cli_skips_when_loaded_version_is_not_older(
+    db_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored: datetime.date,
+) -> None:
+    _cli_env(tmp_path, monkeypatch)
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, stored)
+    conn.commit()
+    _, get = _install(monkeypatch, CliGetOpener(make_pbf(tmp_path)))
+    monkeypatch.setattr(osm, "fetch_osm", _no_work)
+    result = CliRunner().invoke(
+        build_app(), ["ref", "fetch-osm", "--yes", "--dsn", db_dsn]
+    )
+    assert result.exit_code == 0, result.output
+    assert "nothing downloaded" in result.output
+    assert get.urls == []
+    count = connect(db_dsn).execute("SELECT count(*) FROM ref.building_version")
+    assert count.fetchone() == (1,)
+
+
+@pytest.mark.db
+def test_cli_older_stored_version_proceeds_to_fetch(
+    db_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cli_env(tmp_path, monkeypatch)
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 18))
+    conn.commit()
+    _, get = _install(monkeypatch, CliGetOpener(make_pbf(tmp_path)))
+    result = CliRunner().invoke(
+        build_app(), ["ref", "fetch-osm", "--yes", "--dsn", db_dsn]
+    )
+    assert result.exit_code == 0, result.output
+    assert "nothing downloaded" not in result.output
+    assert DATED_URL in get.urls
+    count = connect(db_dsn).execute("SELECT count(*) FROM ref.building_version")
+    assert count.fetchone() == (2,)
+
+
+@pytest.mark.db
+def test_cli_skips_when_already_fetched(
+    db_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cli_env(tmp_path, monkeypatch)
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 18))
+    _log_fetch(conn, DATED_URL)
+    conn.commit()
+    _, get = _install(monkeypatch, CliGetOpener(make_pbf(tmp_path)))
+    monkeypatch.setattr(osm, "fetch_osm", _no_work)
+    result = CliRunner().invoke(
+        build_app(), ["ref", "fetch-osm", "--yes", "--dsn", db_dsn]
+    )
+    assert result.exit_code == 0, result.output
+    assert "already fetched" in result.output
+    assert get.urls == []
+
+
+@pytest.mark.db
+def test_cli_fallback_meets_skip(
+    db_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _cli_env(tmp_path, monkeypatch)
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 20))
+    conn.commit()
+    head = ServedHeadOpener(
+        _dated("australia-261121.osm.pbf"), _served_set("australia-261120.osm.pbf")
+    )
+    get = CliGetOpener()
+    monkeypatch.setattr(ref_fetch_osm, "HEAD_OPENER", head)
+    monkeypatch.setattr(ref_fetch_osm, "GET_OPENER", get)
+    monkeypatch.setattr(osm, "fetch_osm", _no_work)
+    result = CliRunner().invoke(
+        build_app(), ["ref", "fetch-osm", "--yes", "--dsn", db_dsn]
+    )
+    assert result.exit_code == 0, result.output
+    assert "unserved extract: australia-261121.osm.pbf (HTTP 404)" in result.output
+    assert "nothing downloaded" in result.output
+    assert get.urls == []
+
+
+class DualOpener:
+    """One callable for HEAD (a Request) and GET (a str); GET is never allowed."""
+
+    def __init__(self, head: ServedHeadOpener) -> None:
+        self.head = head
+        self.get_urls: list[str] = []
+
+    def __call__(self, target: Any, timeout: float = 60) -> Any:
+        if isinstance(target, urllib.request.Request):
+            return self.head(target, timeout)
+        self.get_urls.append(str(target))
+        raise AssertionError(f"unexpected GET {target}")
+
+
+@pytest.mark.db
+def test_step_skips_without_gate_or_download(
+    db_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = connect(db_dsn)
+    migrate(conn)
+    _version(conn, datetime.date(2026, 11, 21))
+    conn.commit()
+    name = "australia-261121.osm.pbf"
+    opener = DualOpener(ServedHeadOpener(_dated(name), _served_set(name)))
+    monkeypatch.setattr(osm, "require_osmium", _no_work)
+    monkeypatch.setattr(osm, "fetch_osm", _no_work)
+    report, got_name, result = steps.refresh_osm(
+        db_dsn,
+        paths=_paths(tmp_path),
+        opener=opener,
+        yes=True,
+        threshold_mb=1500.0,
+    )
+    assert got_name == name
+    assert result is None
+    assert "nothing downloaded" in report
+    assert opener.get_urls == []
+
+
+@pytest.mark.db
+def test_step_all_unserved_raises(db_dsn: str, tmp_path: Path) -> None:
+    migrate(connect(db_dsn))
+    latest = _dated("australia-261121.osm.pbf")
+    opener = DualOpener(ServedHeadOpener(latest, set()))
+    with pytest.raises(FetchError) as info:
+        steps.refresh_osm(
+            db_dsn,
+            paths=_paths(tmp_path),
+            opener=opener,
+            yes=True,
+            threshold_mb=1500.0,
+        )
+    assert latest in str(info.value)
+    assert "HTTP 404" in str(info.value)
+    assert opener.get_urls == []
 
 
 @pytest.mark.live
