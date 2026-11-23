@@ -7,7 +7,7 @@ depends_on: [st-06f9, st-a4a6, st-dcd8]
 touches: []
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-11-23
 parked_complexity: routine
 ---
 ## Description
@@ -21,6 +21,7 @@ Board conventions are in epic E0 and AGENTS.md; deployment rules in epic E4.
 ## Implementation Notes
 
 - 2026-11-20T07:22:26.174Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-06f9,st-a4a6,st-dcd8), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+- 2026-11-23T11:08:58.107Z: Closed per option (c) approved 2026-11-20: all three child stories (st-06f9, st-a4a6, st-dcd8) are done. st-a4a6 loaded the 2020-21 WA SP season (365 dates), st-06f9 added the static heat-source mask code, and st-dcd8 merged 2026-11-23 with the Wooroloo golden-run fixture. The follow-ups st-7547 (done) and st-3b92 (todo) carry no epic field; st-3b92 stays open on the board.
 
 ## Questions
 
