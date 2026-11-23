@@ -513,3 +513,41 @@ Story st-7547 shipped main e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8 (previous re
   - Cell `-1490_-3684` stays unmasked at 15 days with min_days 16. No threshold was changed.
   - The ship freeze can be lifted.
   - Scratch evidence stays on luminosity in `load-checks/st-7547/`.
+
+## 2026-11-23 Advisory check thresholds tuned
+
+Story st-3b92 changed two advisory data checks so that their failing-date count carries signal: `exposure_change_vs_previous_date` now compares only Postal Areas present on both dates with at least 50 buildings exposed each, and `low_buildings_per_dwelling` now fires at a ratio under 0.1 with at least 250 dwellings exposed, once per Postal Area, radius and building version. `hotspot_count_above_p99` is unchanged. Nothing was shipped and no code ran on luminosity.
+
+- **Data basis.**
+  - Copy taken from luminosity release e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8 (previous release 32287f6), read-only, 11:25:27Z to 11:25:31Z, into a scratch database on a local test server. The scratch database was dropped afterwards.
+  - Rows in the scratch database: `exposure_daily` 38897, `exposure_computed` 365, `exposure_current` in the window 38897, hotspot slices 1095, `core.hotspot` 337067, buildings 388244, mesh blocks 378, `meta.fetch_log` 1193, building versions 1.
+  - The mart tables, hotspot slices, fetch log and building version were copied row for row. Hotspot, building and mesh block rows are synthetic, built from copied counts: hotspots per sensor and date, which is all `hotspot_count_above_p99` reads, and buildings per Postal Area (388244 buildings mapped to Postal Areas through mesh blocks, one synthetic mesh block per Postal Area), which is all the blocking check reads.
+  - 364 of the 365 dates have a previous computed date.
+- **Method.** One `fire-exposure check --date D` per date from 2020-07-01 to 2021-06-30, run once with the code at base commit 20afff0 (before, unchanged checks since e8d95bb) and once with the story code (after). A luminosity spot check of 2021-02-01 matched the before replay: exit code 4, `exposure_change_vs_previous_date` 3 violations. 2020-07-01 passes every check.
+- **Failing dates of 365, before and after.**
+
+  | Check | Before | After |
+  | --- | --- | --- |
+  | `exposure_change_vs_previous_date` | 316 | 50 |
+  | `low_buildings_per_dwelling` | 0 (disabled by `min_ratio` 0.0) | 116 |
+  | `hotspot_count_above_p99` | 17 | 17 |
+  | `srid_not_9473` | 0 | 0 |
+  | `buildings_exposed_above_poa_buildings` | 0 | 0 |
+  | `nrt_slice_after_sp_fetch` | 0 | 0 |
+
+  - Context: the pre-mask st-a4a6 attempt 3 with `min_ratio` 0.3 gave `low_buildings_per_dwelling` 365 of 365, `exposure_change_vs_previous_date` 343 of 365 and `hotspot_count_above_p99` 17 of 365. On the post-mask mart the old `min_ratio` 0.3 fails `low_buildings_per_dwelling` on 364 of 365 dates.
+  - Direct read of the post-mask mart before the change: `exposure_change_vs_previous_date` failed on 316 dates with 6511 violating rows, of which 3122 were a key absent the day before, 3115 a key absent the day after and 274 had both days positive, on 109 dates.
+- **Exit codes of 365 dates.** Before: 0 on 48 dates and 4 on 317. After: 0 on 216 dates and 4 on 149. Never 1 or 3.
+- **Thresholds chosen.**
+  - `exposure_change_vs_previous_date`: new `min_base` 50, with `min_ratio` 10 and `min_abs_change` 500 unchanged. A key must have a row on both dates and both figures at least 50. A key on one date only is a fire starting or ending, and a computed date with no rows is no longer reported. Trade-off: a whole computed date collapsing to no rows is not flagged by this check.
+  - `low_buildings_per_dwelling`: `min_ratio` 0.1 and new `min_dwellings` 250. Story st-06f9 had set `min_ratio` to 0.0 because the 5th percentile of the ratio is exactly 0 (21348 of 46143 rows on the pre-mask mart, 20113 of 38516 non-null rows on the post-mask mart), which disabled the check. The gap is a static property of a Postal Area under one building version, so it is reported once, on the first date at or before the checked date on which it qualifies. Under 250 exposed dwellings the ratio is noise: the median exposed dwellings of the zero-ratio rows is about 1.2. Trade-off: a date computed out of order is judged on earlier dates only, and a new building version reports its gaps again.
+  - `hotspot_count_above_p99`: unchanged (percentile 0.99, `min_history_days` 30). It fails on 17 of 365 dates before and after.
+- **Dates still failing on 183 or more.** Neither check does: `exposure_change_vs_previous_date` fails on 50 of 365 and `low_buildings_per_dwelling` on 116 of 365.
+- **Effect on luminosity.** The change reaches luminosity only at the next ship after merge. Until then any check run there uses the old thresholds.
+- **Acceptance criteria.**
+  1. Before and after recorded per check: Met. See the table above.
+  2. Both changed checks fail on fewer than 183 dates, or a reason is given: Met. 50 and 116 of 365.
+  3. Exit codes are 0 or 4 only: Met. 0 on 216 dates and 4 on 149, none 1 or 3.
+  4. Unit tests cover each changed threshold and reporting rule: Met. `tests/test_checks.py` covers `min_base` at 49 and 50, one-sided keys, a computed empty date, `min_dwellings`, the ratio boundary, the once-per-version rule and the newer building version.
+  5. `uv run pytest -q` passes: Met. 1112 passed, 1 skipped, 3 deselected. `ruff check`, `ruff format --check` and `mypy` are clean.
+  6. Walkthrough 47 exists with the four headings: Met. `docs/walkthroughs/47-advisory-check-thresholds.md`.

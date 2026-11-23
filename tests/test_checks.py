@@ -1,6 +1,5 @@
 """Tests for the SQL data checks: config loading, exit codes and each check."""
 
-import dataclasses
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -40,9 +39,9 @@ EXPECTED = {
     ),
     "exposure_change_vs_previous_date": (
         ADVISORY,
-        {"min_ratio": 10, "min_abs_change": 500},
+        {"min_ratio": 10, "min_abs_change": 500, "min_base": 50},
     ),
-    "low_buildings_per_dwelling": (ADVISORY, {"min_ratio": 0.0}),
+    "low_buildings_per_dwelling": (ADVISORY, {"min_ratio": 0.1, "min_dwellings": 250}),
 }
 
 
@@ -527,23 +526,45 @@ def test_change_check_ignores_a_small_absolute_change(
     assert _change_rows(conn) == ()
 
 
-def test_change_check_counts_a_key_missing_on_one_side_as_zero(
+def test_change_check_ignores_a_key_present_on_one_date_only(
     conn: psycopg.Connection[Any], version: int
 ) -> None:
+    # A fire starting or ending is not a data fault.
     _seed_mart(conn, version, PREV, {("6001", 1000): 2000})
     _seed_mart(conn, version, DAY, {("6002", 1000): 2000})
-    assert _change_rows(conn) == (
-        ("6001", 1000, 2000, 0),
-        ("6002", 1000, 0, 2000),
-    )
+    assert _change_rows(conn) == ()
 
 
-def test_change_check_counts_a_computed_empty_date_as_zero(
+def test_change_check_ignores_a_computed_empty_previous_date(
     conn: psycopg.Connection[Any], version: int
 ) -> None:
     _seed_mart(conn, version, PREV, {})
     _seed_mart(conn, version, DAY, {("6001", 1000): 2000})
-    assert _change_rows(conn) == (("6001", 1000, 0, 2000),)
+    assert _change_rows(conn) == ()
+
+
+def test_change_check_ignores_a_rise_from_under_the_minimum_base(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _seed_mart(conn, version, PREV, {("6001", 1000): 49})
+    _seed_mart(conn, version, DAY, {("6001", 1000): 2000})
+    assert _change_rows(conn) == ()
+
+
+def test_change_check_flags_a_rise_from_exactly_the_minimum_base(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _seed_mart(conn, version, PREV, {("6001", 1000): 50})
+    _seed_mart(conn, version, DAY, {("6001", 1000): 2000})
+    assert _change_rows(conn) == (("6001", 1000, 50, 2000),)
+
+
+def test_change_check_applies_the_minimum_base_to_the_smaller_side_of_a_drop(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _seed_mart(conn, version, PREV, {("6001", 1000): 2000, ("6002", 1000): 2000})
+    _seed_mart(conn, version, DAY, {("6001", 1000): 49, ("6002", 1000): 50})
+    assert _change_rows(conn) == (("6002", 1000, 2000, 50),)
 
 
 def test_change_check_returns_nothing_when_the_previous_date_is_not_computed(
@@ -563,40 +584,104 @@ def test_change_check_returns_nothing_when_the_current_date_is_not_computed(
 # --- 6. low_buildings_per_dwelling ------------------------------------------
 
 
-def _run_low_ratio(conn: psycopg.Connection[Any]) -> CheckResult:
-    # The shipped min_ratio is a reset threshold that can be 0, which never
-    # fires, so these cases pin their own value to test the SQL.
-    check = dataclasses.replace(
-        _check("low_buildings_per_dwelling"), params={"min_ratio": 0.3}
-    )
-    return run_check(conn, check, DAY)
+LOW = "low_buildings_per_dwelling"
+LOW_COLUMNS = (
+    "poa_code_2021",
+    "radius_m",
+    "buildings_exposed",
+    "abs_dwellings_exposed",
+    "osm_buildings_per_dwelling",
+)
 
 
-def test_low_ratio_check_flags_only_low_non_null_ratios(
+def test_low_ratio_check_flags_only_low_ratios_with_enough_dwellings(
     conn: psycopg.Connection[Any], version: int
 ) -> None:
     _mark_computed(conn, DAY, version)
-    _insert_daily(conn, DAY, version, "6001", 1000, 10, dwellings=100.0, ratio=0.1)
-    _insert_daily(conn, DAY, version, "6002", 1000, 50, dwellings=100.0, ratio=0.5)
+    _insert_daily(conn, DAY, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    _insert_daily(conn, DAY, version, "6002", 1000, 150, dwellings=300.0, ratio=0.5)
     _insert_daily(conn, DAY, version, "6003", 1000, 0, dwellings=0.0, ratio=None)
-    result = _run_low_ratio(conn)
-    assert result.columns == (
-        "poa_code_2021",
-        "radius_m",
-        "buildings_exposed",
-        "abs_dwellings_exposed",
-        "osm_buildings_per_dwelling",
-    )
-    assert result.rows == (("6001", 1000, 10, 100.0, 0.1),)
+    _insert_daily(conn, DAY, version, "6004", 1000, 30, dwellings=300.0, ratio=0.1)
+    result = _run(conn, LOW)
+    assert result.columns == LOW_COLUMNS
+    assert result.rows == (("6001", 1000, 15, 300.0, 0.05),)
 
 
 def test_low_ratio_check_passes_on_healthy_ratios(
     conn: psycopg.Connection[Any], version: int
 ) -> None:
     _mark_computed(conn, DAY, version)
-    _insert_daily(conn, DAY, version, "6002", 1000, 50, dwellings=100.0, ratio=0.5)
+    _insert_daily(conn, DAY, version, "6002", 1000, 150, dwellings=300.0, ratio=0.5)
     _insert_daily(conn, DAY, version, "6003", 1000, 0, dwellings=0.0, ratio=None)
-    assert _run_low_ratio(conn).rows == ()
+    assert _run(conn, LOW).rows == ()
+
+
+def test_low_ratio_check_ignores_a_ratio_with_too_few_dwellings(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _mark_computed(conn, DAY, version)
+    _insert_daily(conn, DAY, version, "6001", 1000, 12, dwellings=249.0, ratio=0.05)
+    assert _run(conn, LOW).rows == ()
+
+
+def test_low_ratio_check_flags_a_ratio_with_exactly_the_minimum_dwellings(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _mark_computed(conn, DAY, version)
+    _insert_daily(conn, DAY, version, "6001", 1000, 12, dwellings=250.0, ratio=0.05)
+    assert _run(conn, LOW).rows == (("6001", 1000, 12, 250.0, 0.05),)
+
+
+def test_low_ratio_check_reports_a_gap_once_per_building_version(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    for day in (PREV, DAY):
+        _mark_computed(conn, day, version)
+        _insert_daily(conn, day, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    assert _run(conn, LOW).rows == ()
+    assert _run(conn, LOW, PREV).rows == (("6001", 1000, 15, 300.0, 0.05),)
+
+
+def test_low_ratio_check_reports_the_gap_again_under_a_newer_building_version(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    newer = eh.add_building_version(conn, date(2026, 11, 2))
+    _mark_computed(conn, PREV, version)
+    _insert_daily(conn, PREV, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    _mark_computed(conn, DAY, newer)
+    _insert_daily(conn, DAY, newer, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    assert _run(conn, LOW).rows == (("6001", 1000, 15, 300.0, 0.05),)
+
+
+def test_low_ratio_check_treats_each_radius_separately(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _mark_computed(conn, PREV, version)
+    _insert_daily(conn, PREV, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    _mark_computed(conn, DAY, version)
+    _insert_daily(conn, DAY, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    _insert_daily(conn, DAY, version, "6001", 5000, 15, dwellings=300.0, ratio=0.05)
+    assert _run(conn, LOW).rows == (("6001", 5000, 15, 300.0, 0.05),)
+
+
+def test_low_ratio_check_ignores_later_dates(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    later = DAY + timedelta(days=1)
+    for day in (DAY, later):
+        _mark_computed(conn, day, version)
+        _insert_daily(conn, day, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    assert _run(conn, LOW).rows == (("6001", 1000, 15, 300.0, 0.05),)
+
+
+def test_low_ratio_check_flags_a_row_that_was_healthy_the_day_before(
+    conn: psycopg.Connection[Any], version: int
+) -> None:
+    _mark_computed(conn, PREV, version)
+    _insert_daily(conn, PREV, version, "6001", 1000, 150, dwellings=300.0, ratio=0.5)
+    _mark_computed(conn, DAY, version)
+    _insert_daily(conn, DAY, version, "6001", 1000, 15, dwellings=300.0, ratio=0.05)
+    assert _run(conn, LOW).rows == (("6001", 1000, 15, 300.0, 0.05),)
 
 
 # --- run_checks -------------------------------------------------------------
@@ -734,10 +819,8 @@ def test_check_prints_no_dsn(db_dsn: str, conn: psycopg.Connection[Any]) -> None
 # --- walkthrough ------------------------------------------------------------
 
 
-def test_walkthrough_has_required_headings_in_order() -> None:
-    path = (
-        Path(__file__).resolve().parents[1] / "docs" / "walkthroughs" / "19-checks.md"
-    )
+def _assert_walkthrough_headings(name: str) -> None:
+    path = Path(__file__).resolve().parents[1] / "docs" / "walkthroughs" / name
     text = path.read_text(encoding="utf-8")
     assert "—" not in text
     headings = [line for line in text.splitlines() if line.startswith("## ")]
@@ -751,3 +834,11 @@ def test_walkthrough_has_required_headings_in_order() -> None:
         assert headings.count(heading) == 1
     positions = [headings.index(heading) for heading in wanted]
     assert positions == sorted(positions)
+
+
+def test_walkthrough_has_required_headings_in_order() -> None:
+    _assert_walkthrough_headings("19-checks.md")
+
+
+def test_advisory_threshold_walkthrough_has_required_headings_in_order() -> None:
+    _assert_walkthrough_headings("47-advisory-check-thresholds.md")
