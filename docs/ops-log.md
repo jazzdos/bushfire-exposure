@@ -582,3 +582,42 @@ Story st-e5b7 started the Dagster schedule `osm_monthly` on luminosity after the
   1. `dagster schedule list` shows `osm_monthly` RUNNING in the deployed instance: Met. The list at 17:41:25Z and 17:44:44Z shows it RUNNING.
   2. This entry exists with no container names, IP addresses or home paths: Met.
   3. `scripts/scan-identity` prints no new hit from this story's files and exactly the 6 baseline lines, all in `stories/` board files: Met, read this way. The 6 lines are st-445e:54, st-6527:17 three times, st-6527:33 and st-a4a6:187. Their clearing belongs to story st-6527, which is parked for Jarrod's choice, not to this story.
+
+## 2026-11-28 Shipped main for the OSM fallback
+
+Story st-ae73 shipped main d6e082b9440b2154df65beaea72d49f9d61b0503 (commit d6e082b, previous release e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8) to luminosity with `deploy/ship.sh`, ahead of the first `osm_monthly` tick at 2026-12-03T03:41:00Z. Main now includes the st-deb5 OSM fallback and skip (`osm.resolve_served`, `osm.skip_reason`) and the st-3b92 check thresholds. The story changed no code, SQL, test or migration. Story st-845d is not included and needs its own later ship.
+
+- **Preflight** (read-only, from 05:09:20Z).
+  - Luminosity clock at the start of the preflight: 2026-11-28T05:09:20Z, outside 02:10Z to 04:00Z. The ship start reading below, 05:10:01Z, is also outside it.
+  - Deployed release: `e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8`. The code container, the Dagster webserver and the Dagster daemon ran the image for that sha, and the PostGIS service was healthy.
+  - Dagster runs in progress (STARTED, QUEUED, STARTING, NOT_STARTED or CANCELING): none. Run count 777 (SUCCESS 421, CANCELED 350, FAILURE 6).
+  - Schedule states: `daily_refresh` RUNNING (cron `17 2 * * *`), `osm_monthly` RUNNING (cron `41 3 3 * *`), `sp_catchup` STOPPED, `verify_dea_weekly` STOPPED. Sensor `run_failure_alert` RUNNING, the only sensor.
+  - Next `osm_monthly` ticks: 2026-12-03T03:41:00Z, then 2027-01-03T03:41:00Z.
+  - Main was d6e082b9440b2154df65beaea72d49f9d61b0503, and 648e650 (st-deb5) and 6d09563 (st-3b92) are both ancestors of it. The sha is the main commit, not the story branch.
+- **Ship.**
+  - `deploy/ship.sh --dry-run` exited 0 and printed the 8 expected commands.
+  - Luminosity clock reading at the start of `deploy/ship.sh`: 2026-11-28T05:10:01Z, outside 02:10Z to 04:00Z, with no Dagster run in progress.
+  - Ship ended 05:11:53Z, exit code 0. The migrate step printed "no migrations to apply".
+- **Restart and database recovery.**
+  - The migrate step recreated the PostGIS container. The later service restart sent a fast shutdown to PostgreSQL at 05:11:42Z, and the stop timeout cut it off during a checkpoint.
+  - PostgreSQL then ran crash recovery on start. The "syncing data directory (fsync)" step took about 19 minutes, on a slow disk with a host load average of 9 to 12 and a data directory of about 530 MB. PostgreSQL was ready at 05:30:41Z, the code container was healthy at about 05:31Z, and the Dagster webserver and daemon were up at 05:31:25Z.
+  - The stack was down from about 05:11:53Z to 05:31:25Z (19.5 minutes), and the PostGIS healthcheck showed unhealthy meanwhile. No manual intervention was taken. No scheduled tick fell inside the outage: `daily_refresh` runs at 02:17Z and `osm_monthly` at 03:41Z on the 3rd.
+  - Expect the same on a future ship until it is fixed. Follow-up story st-1551 (discovered from st-ae73) covers it. The options it lists are a PostGIS stop grace period in `deploy/compose.yaml` kept under `TimeoutStopSec=120` in `deploy/systemd/fire-exposure.service`, `--no-deps` on the migrate step, and a PostGIS health wait in `deploy/ship.sh`. None is changed here. Story st-845d needs its own ship and will hit the same restart unless st-1551 lands first.
+- **Post-ship checks** (05:31Z to 05:33Z).
+  - `current` points at `d6e082b9440b2154df65beaea72d49f9d61b0503`. The release directory for e8d95bb is kept on the host for rollback.
+  - The code container, the Dagster webserver and the Dagster daemon run the image for `d6e082b9440b2154df65beaea72d49f9d61b0503`, and `FIRE_EXPOSURE_GIT_SHA` in the code container matches. The PostGIS service (`postgis/postgis:17-3.5`) is healthy.
+  - Migrations pending 0: `meta.schema_migrations` holds 12 rows (highest version 3801) against 12 migration files.
+  - The code location `fire_exposure` loads in Dagster (GraphQL workspace entry LOADED). Jobs listed: `__ASSET_JOB`, `daily_assets`, `heat_mask_job`, `osm_buildings_job`, `sp_catchup_assets`, `verify_dea_job`.
+  - The deployed image holds `src/fire_exposure/sources/osm.py` with `resolve_served` (line 193) and `skip_reason` (line 247).
+  - Run count after: 777 (SUCCESS 421, CANCELED 350, FAILURE 6), equal to before. No run is in progress.
+- **Schedules and sensor before and after.** The two listings are identical. `daily_refresh`, `osm_monthly` and `run_failure_alert` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED.
+- **Next tick.** `osm_monthly` is still due at 2026-12-03T03:41:00Z (then 2027-01-03T03:41:00Z), read from the Dagster webserver `futureTicks`. That tick now runs the shipped code, with the st-deb5 fallback to the newest served OSM extract when the Geofabrik latest link points at an unserved file (HTTP 404 on 2026-11-22) and the skip for an extract not newer than the loaded version. It is still the first Dagster execution of `osm_buildings_job`.
+- **Not included.** Story st-845d is not in the shipped commit and needs its own later ship.
+- **Acceptance criteria.**
+  1. `deploy/ship.sh` ships a main commit that contains the st-deb5 and st-3b92 changes and finishes before 2026-12-03T03:41Z: Met. Sha d6e082b9440b2154df65beaea72d49f9d61b0503, ship end 2026-11-28T05:11:53Z, exit 0.
+  2. The ship starts outside 02:10Z to 04:00Z with no Dagster run in progress, and the ops-log records the clock reading at the start: Met. Start 05:10:01Z, preflight 05:09:20Z, 0 runs in progress.
+  3. After the ship the code container, the Dagster webserver and the Dagster daemon run the image for the shipped commit, PostGIS is healthy and the code location loads: Met. Read at 05:31Z to 05:33Z, after the database recovery above.
+  4. Schedule states are unchanged by the ship: Met. `daily_refresh`, `run_failure_alert` and `osm_monthly` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED, before and after.
+  5. This entry exists with the shipped sha, the previous release and the checks above, and no container names, IP addresses, home paths or MAP_KEY: Met.
+  6. `docs/walkthroughs/50-ship-osm-fallback.md` exists with the four H2 sections: Met.
+  7. `scripts/scan-identity` adds no lines beyond the accepted baseline: Met, read this way. It adds no lines beyond the 6-line baseline in `stories/` board files (st-445e:54, st-6527:17 three times, st-6527:33, st-a4a6:187), and none come from this story's files.
