@@ -1,6 +1,6 @@
 ---
 id: st-845d
-title: Switch the exposure building count to the dissolved-buffer form
+title: Move the mesh_block join after DISTINCT in the exposure building count
 type: feature
 priority: P2
 complexity: hard
@@ -9,7 +9,7 @@ discovered_from: st-694b
 touches: [src/fire_exposure/sql/transforms/exposure_daily.sql, tests/**, docs/walkthroughs/**, docs/research/**]
 exclusive: false
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-11-28
 parked_complexity: hard
 ---
 
@@ -39,6 +39,7 @@ st-694b (docs/research/2026-11-23-exposure-query-plans.md) timed the building-co
 ## Implementation Notes
 
 - 2026-11-23T14:11:43.032Z: The CLI split the --ac values at commas, so the checkbox list above is fragmented. The five acceptance criteria as filed are: (1) exposure_daily.sql counts buildings_exposed through a dissolved, subdivided per-radius buffer and returns the same columns as before. (2) A read-only diff on luminosity of the new SQL against the current production SQL shows zero differing rows in every output column for every date from 2020-07-01 to 2021-06-30 and every NRT date in mart.exposure_current, with the diff query and counts recorded in docs/research/. (3) The buildings_exposed construction is exact against ST_DWithin by design (for example an enlarged buffer prefilter plus an ST_DWithin recheck), and a unit test places a building just inside the radius between the inscribed polygon edge and the true circle and asserts it is counted. (4) EXPLAIN (ANALYZE, BUFFERS) of the full new SELECT, three warm runs, has a lower median than the current production SELECT on 2021-02-02 and on 2026-11-17, recorded in docs/research/. (5) uv run pytest -q passes and docs/walkthroughs/<NN>-dissolved-exposure-query.md exists with the H2 sections What changed, Why, How to check and Likely questions. Evidence: docs/research/2026-11-23-exposure-query-plans.md (st-694b).
+- 2026-11-28T05:06:30.808Z: 2026-11-28 Jarrod approved option (a). These acceptance criteria supersede the five restated in the 2026-11-23 note; the checkbox list above is kept only because the CLI cannot rewrite it. (1) exposure_daily.sql keeps the production ST_DWithin pair form for buildings_exposed and hotspots, moves the mesh_block join after the DISTINCT over building matches, and returns the same columns as before. (2) Unchanged: a read-only diff on luminosity of the new SQL against the current production SQL shows zero differing rows in every output column for every date from 2020-07-01 to 2021-06-30 and every NRT date in mart.exposure_current, with the diff query and counts recorded in docs/research/. (3) The construction stays exact against ST_DWithin because it uses the same pairs as production; a unit test places a building just inside the radius, between the inscribed buffer polygon edge and the true circle, and asserts it is counted; and the research note records the dissolved-buffer form as rejected for dense dates with the timings in the 2026-11-23 park question. (4) Unchanged: EXPLAIN (ANALYZE, BUFFERS) of the full new SELECT, three warm runs, has a lower median than the current production SELECT on 2021-02-02 and on 2026-11-17, recorded in docs/research/. (5) Unchanged except the slug: uv run pytest -q passes and docs/walkthroughs/<NN>-exposure-query-join-order.md exists with the H2 sections What changed, Why, How to check and Likely questions. The change reaches luminosity only through a later deploy/ship.sh run, which is not part of this story.
 
 ## Questions
 
