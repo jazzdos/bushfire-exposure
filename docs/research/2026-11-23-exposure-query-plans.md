@@ -1,5 +1,7 @@
 # Exposure query plans: production form against a dissolved buffer
 
+Superseded for the production decision by `docs/research/2026-11-28-exposure-join-order.md` (st-845d). The dissolved form was rejected for dense dates, and production keeps the pair form with the mesh_block join moved after DISTINCT. The measurements below are unchanged.
+
 ## Question and decision rule
 
 Two forms of the buildings-exposed count are compared with `EXPLAIN (ANALYZE, BUFFERS)` on a real fire day. The faster form by median warm time is kept (design section 6, Exposure definition, last bullet).
@@ -330,6 +332,8 @@ The production plan also shows where the `nearby` time goes. The building join a
 The dissolved form wins, in variant B (ST_Subdivide 256, quad_segs 32). Its median warm time is 922.023 ms against 9705.070 ms for the production counting part, 10.5 times faster, a margin far above any small threshold. Variant A at 1905.273 ms is 5.1 times faster than production. The equivalence diff for variant B shows 0 differing rows of 22 compared rows, with 10,773 buildings on each side.
 
 Follow-up story st-845d, "Switch the exposure building count to the dissolved-buffer form", switches the exposure transform to the dissolved form. This note changes no code.
+
+st-845d did not switch to the dissolved form; the decision and its figures are in `docs/research/2026-11-28-exposure-join-order.md`.
 
 ## Limits
 

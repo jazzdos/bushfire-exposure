@@ -208,6 +208,24 @@ def seq_scanned_relations(plan: Mapping[str, Any]) -> set[str]:
     }
 
 
+def cte_plan(plan: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """The plan node of the materialized CTE `name`."""
+    found = [
+        node for node in plan_nodes(plan) if node.get("Subplan Name") == f"CTE {name}"
+    ]
+    assert len(found) == 1, plan_text(plan)
+    return found[0]
+
+
+def scanned_relations(plan: Mapping[str, Any]) -> set[str]:
+    """Every relation any node of `plan` reads."""
+    return {
+        str(node["Relation Name"])
+        for node in plan_nodes(plan)
+        if "Relation Name" in node
+    }
+
+
 def plan_text(plan: Mapping[str, Any]) -> str:
     text = json.dumps(plan, indent=1)
     if len(text) > MAX_PLAN_CHARS:

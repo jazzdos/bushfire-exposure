@@ -3,10 +3,10 @@
 -- A building is exposed at radius r when any part of its footprint lies within
 -- r metres, in EPSG:9473, of a passing hotspot of the UTC date. nearby holds
 -- each (radius, building, hotspot) where the building lies within the radius
--- of the hotspot. exposed counts each building once per radius, by DISTINCT
--- over nearby, never once per (building, hotspot) pair. hotspots is the number
--- of distinct passing hotspots within r of at least one building counted in
--- that row.
+-- of the hotspot, with the building's mesh block code. exposed counts each
+-- building once per radius, by DISTINCT over nearby, never once per (building,
+-- hotspot) pair. hotspots is the number of distinct passing hotspots within r
+-- of at least one building counted in that row.
 --
 -- ABS check: abs_dwellings_exposed is the sum over mesh blocks of dwellings
 -- times the share of the mesh block's area inside the union of the passing
@@ -51,8 +51,20 @@
 -- size of the building table or the number of dates loaded. nearby is
 -- MATERIALIZED so that exposed and hit read one computed set.
 --
+-- The Postal Area comes from ref.mesh_block, joined only after a DISTINCT
+-- step, never inside nearby. exposed joins it once per distinct (radius,
+-- building) and hit once per distinct (radius, mesh block, hotspot), instead
+-- of once per match: on 2021-02-02 nearby held 1,347,552 matches for 10,773
+-- distinct buildings, and the per-match join took about 5.9 s of the 8.0 s
+-- that nearby took. A building has one mb_code_2021 and mb_code_2021 is the
+-- key of ref.mesh_block, so each building's Postal Area, and every count, is
+-- the same as with the join inside nearby. A building whose mb_code_2021 is
+-- NULL or missing from ref.mesh_block still gets a NULL poa_code_2021.
+-- st-845d also timed a dissolved buffer and kept this pair form; see
+-- docs/research/2026-11-28-exposure-join-order.md.
+--
 -- Psycopg parses the whole text, so a percent sign may appear only in a named
--- placeholder, and comments follow the same rule. S20 may replace this form.
+-- placeholder, and comments follow the same rule.
 
 WITH radius AS (
     SELECT unnest(%(radii)s::integer[]) AS radius_m
@@ -77,9 +89,8 @@ passing AS NOT MATERIALIZED (
       )
 ),
 version_building AS NOT MATERIALIZED (
-    SELECT b.osm_type, b.osm_id, b.geom, m.poa_code_2021
+    SELECT b.osm_type, b.osm_id, b.geom, b.mb_code_2021
     FROM ref.building b
-    LEFT JOIN ref.mesh_block m ON m.mb_code_2021 = b.mb_code_2021
     WHERE b.version_id = %(building_version_id)s::integer
 ),
 passing_set AS MATERIALIZED (
@@ -87,23 +98,28 @@ passing_set AS MATERIALIZED (
     FROM passing p
 ),
 nearby AS MATERIALIZED (
-    SELECT r.radius_m, vb.osm_type, vb.osm_id, vb.poa_code_2021, p.hotspot_id
+    SELECT r.radius_m, vb.osm_type, vb.osm_id, vb.mb_code_2021, p.hotspot_id
     FROM passing_set p
     CROSS JOIN radius r
     JOIN version_building vb ON ST_DWithin(vb.geom, p.geom, r.radius_m)
 ),
 exposed AS (
-    SELECT d.radius_m, d.poa_code_2021, count(*) AS buildings_exposed
+    SELECT d.radius_m, m.poa_code_2021, count(*) AS buildings_exposed
     FROM (
-        SELECT DISTINCT n.radius_m, n.osm_type, n.osm_id, n.poa_code_2021
+        SELECT DISTINCT n.radius_m, n.osm_type, n.osm_id, n.mb_code_2021
         FROM nearby n
     ) d
-    GROUP BY d.radius_m, d.poa_code_2021
+    LEFT JOIN ref.mesh_block m ON m.mb_code_2021 = d.mb_code_2021
+    GROUP BY d.radius_m, m.poa_code_2021
 ),
 hit AS (
-    SELECT n.radius_m, n.poa_code_2021, count(DISTINCT n.hotspot_id) AS hotspots
-    FROM nearby n
-    GROUP BY n.radius_m, n.poa_code_2021
+    SELECT d.radius_m, m.poa_code_2021, count(DISTINCT d.hotspot_id) AS hotspots
+    FROM (
+        SELECT DISTINCT n.radius_m, n.mb_code_2021, n.hotspot_id
+        FROM nearby n
+    ) d
+    LEFT JOIN ref.mesh_block m ON m.mb_code_2021 = d.mb_code_2021
+    GROUP BY d.radius_m, m.poa_code_2021
 ),
 buffer_union AS (
     SELECT r.radius_m,

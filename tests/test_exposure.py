@@ -1,5 +1,6 @@
 """Tests for compute_exposure and its transform SQL."""
 
+import math
 import re
 import subprocess
 import threading
@@ -223,6 +224,56 @@ def test_polygon_edge_within_radius_counts(conn: psycopg.Connection[Any]) -> Non
     run = eh.start_run(conn)
     compute_exposure(conn, run, DAY)
     assert eh.mart_rows(conn) == ALL_RADII_ONE_ONE
+
+
+MB_6001_B = "50000000004"
+# Midway between the first two vertices of a quad_segs=32 buffer, and between
+# the first two of a quad_segs=8 buffer too.
+INSCRIBED_GAP_BEARING = math.pi / 128
+INSIDE_BY_M = 0.05
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("radius_m", eh.RADII)
+def test_building_between_inscribed_buffer_and_circle_counts(
+    conn: psycopg.Connection[Any], radius_m: int
+) -> None:
+    eh.add_standard_mesh_blocks(conn)
+    v = eh.add_building_version(conn, date(2026, 11, 1))
+    distance_m = radius_m - INSIDE_BY_M
+    x = X0 + distance_m * math.cos(INSCRIBED_GAP_BEARING)
+    y = Y0 + distance_m * math.sin(INSCRIBED_GAP_BEARING)
+    eh.add_building(conn, v, 1, eh.point(x, y), eh.MB_6001)
+    eh.mark_loaded(conn, v)
+    eh.add_hotspot(conn, "H", X0, Y0)
+    # Precondition: inside the true circle, outside both inscribed buffer polygons.
+    found = conn.execute(
+        "SELECT ST_DWithin(b.geom, h.geom, %(r)s::double precision), "
+        "ST_Intersects(b.geom, ST_Buffer(h.geom, %(r)s::double precision)), "
+        "ST_Intersects(b.geom, ST_Buffer(h.geom, %(r)s::double precision, "
+        "'quad_segs=32'::text)) FROM ref.building b, core.hotspot h",
+        {"r": radius_m},
+    ).fetchone()
+    assert found == (True, False, False)
+    run = eh.start_run(conn)
+    compute_exposure(conn, run, DAY)
+    assert eh.mart_rows(conn) == [("6001", r, 1, 1) for r in eh.RADII if r >= radius_m]
+
+
+@pytest.mark.db
+def test_hotspot_near_two_mesh_blocks_of_one_postal_area_counted_once(
+    conn: psycopg.Connection[Any],
+) -> None:
+    eh.add_standard_mesh_blocks(conn)
+    eh.add_mesh_block(conn, MB_6001_B, "6001")
+    v = eh.add_building_version(conn, date(2026, 11, 1))
+    eh.add_building(conn, v, 1, eh.point(X0 + 300, Y0), eh.MB_6001)
+    eh.add_building(conn, v, 2, eh.point(X0 - 300, Y0), MB_6001_B)
+    eh.mark_loaded(conn, v)
+    eh.add_hotspot(conn, "H", X0, Y0)
+    run = eh.start_run(conn)
+    compute_exposure(conn, run, DAY)
+    assert eh.mart_rows(conn) == [("6001", r, 2, 1) for r in eh.RADII]
 
 
 @pytest.mark.db

@@ -71,3 +71,16 @@ def test_exposure_plan_for_new_date_probes_building_gist_with_or_without_analyze
     ph.load_day(conn, NEW_DAY, DENSE_NEW_HOTSPOTS, 7.0)
     plan = ph.explain_exposure(conn, NEW_DAY, version)
     assert_probes_building_gist(conn, plan, version)
+
+
+@pytest.mark.db
+def test_exposure_plan_joins_mesh_block_outside_nearby(db_dsn: str) -> None:
+    conn, version = fixture_with_old_dates(db_dsn, 3)
+    ph.load_day(conn, NEW_DAY, UNDERESTIMATED_NEW_HOTSPOTS, 7.0)
+    ph.analyze_inputs(conn)
+    plan = ph.explain_exposure(conn, NEW_DAY, version)
+    nearby = ph.cte_plan(plan, "nearby")
+    text = ph.plan_text(nearby)
+    assert ph.probes_index(nearby, ph.building_gist_indexes(conn, version)), text
+    assert "mesh_block" not in ph.scanned_relations(nearby), text
+    assert "mesh_block" in ph.scanned_relations(plan), ph.plan_text(plan)
