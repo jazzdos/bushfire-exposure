@@ -6,7 +6,7 @@ priority: P2
 complexity: hard
 depends_on: []
 discovered_from: st-694b
-touches: [src/fire_exposure/sql/transforms/exposure_daily.sql, tests/**, docs/walkthroughs/**, docs/research/**]
+touches: [deploy/compose.yaml, deploy/ship.sh, docs/research/2026-11-23-exposure-query-plans.md, docs/research/2026-11-28-exposure-join-order.md, docs/walkthroughs/51-exposure-query-join-order.md, docs/walkthroughs/52-postgis-clean-restart.md, src/fire_exposure/sql/transforms/exposure_daily.sql, stories/st-1551-stop-deploy-ship-sh-restarts-from-killin.md, stories/st-845d-switch-the-exposure-building-count-to-th.md, stories/st-970e-stop-the-abs-exposed-sort-spilling-to-di.md, stories/st-f0bf-ship-st-1551-to-luminosity-and-verify-a.md, tests/exposure_plan_helpers.py, tests/test_deploy_config.py, tests/test_exposure.py, tests/test_exposure_plan.py]
 exclusive: false
 created: 2026-11-23
 updated: 2026-12-02
@@ -36,50 +36,96 @@ st-694b (docs/research/2026-11-23-exposure-query-plans.md) timed the building-co
 
 ## Implementation Plan
 
-## st-845d plan: move the mesh_block join after DISTINCT in the exposure building count
+## st-845d execution plan (2026-12-02): finish AC2, AC4 record, AC3 note and AC5 docs
 
-The governing acceptance criteria are the five in the 2026-11-28 note, which apply option (a). Pointers were checked in the worktree `.worktrees/st-845d` (branch story/st-845d at 8cc7c5c, no commits of its own):
-- The SQL is at `src/fire_exposure/sql/transforms/exposure_daily.sql`. It is identical at 8cc7c5c and at d6e082b, which is the release running on luminosity. Its sha256 is `5bb40abb43cea7fc0c42c5e33599a4675ede3ac2ae43ee9d48590ec18dd061ec`, the same as `/app/src/fire_exposure/sql/transforms/exposure_daily.sql` inside `fire-exposure-code-1`.
-- Luminosity has building version 1 only and the default profile only. mart.exposure_current covers 365 SP dates (2020-07-01 to 2021-06-30) plus 11 NRT dates (2026-11-17 to 2026-11-27), so the diff covers 376 dates as of today.
-- The code container reaches the dagster DB at FIRE_EXPOSURE_DSN with the database name changed to `dagster`.
-- Schedules in UTC: daily_refresh 02:17 daily, verify_dea 03:13 on Monday, osm_monthly 03:41 on the 3rd, sp_catchup 04:23 on Sunday. The backup timer runs at 02:30 Australia/Sydney, which is about 15:30Z.
-- Walkthrough 51 is free.
-- The `scripts/scan-identity` baseline is now 7 lines, all in `stories/` files. It is not 6.
-- On local PostGIS 3.5.2 / GEOS 3.9.0, a point at bearing pi/128 and distance r - 0.05 m from a hotspot satisfies ST_DWithin. It intersects neither ST_Buffer(h, r) nor ST_Buffer(h, r, 'quad_segs=32') for r = 1000, 5000 and 10000. The first buffer vertex is due east.
-- In an EXPLAIN JSON plan, a materialized CTE appears as `"Subplan Name": "CTE <name>"`.
+The governing acceptance criteria are the five in the 2026-11-28 note, with AC4 as amended on 2026-12-02: compare the median actual total time of the changed branch (the Merge Left Join over exposed and hit), using the existing three-run sets. Whole-statement times are reported and not judged.
 
-### Design (exact by construction)
-- `version_building` drops its LEFT JOIN to `ref.mesh_block` and carries `b.mb_code_2021`.
-- `nearby` stays MATERIALIZED with the same ST_DWithin pairs. It carries `mb_code_2021` instead of `poa_code_2021`.
-- `exposed` takes `DISTINCT radius_m, osm_type, osm_id, mb_code_2021` over nearby. It then LEFT JOINs `ref.mesh_block` once per distinct building and counts per (radius, poa).
-- `hit` takes `DISTINCT radius_m, mb_code_2021, hotspot_id` over nearby. It then LEFT JOINs mesh_block and computes `count(DISTINCT hotspot_id)` per (radius, poa).
-- The following are unchanged: passing (copied word for word by the publish SQL and extracted by regex in tests), passing_set, buffer_union, abs_exposed, counted, the final SELECT and the parameters.
-- Why this is exact: ref.building has PK (version_id, osm_type, osm_id), so a building has exactly one mb_code. mesh_block has PK mb_code_2021, so the Postal Area is a function of mb_code. A NULL or missing mb_code gives a NULL poa, as before.
+### Pointers verified on 2026-12-02 (worktree `.worktrees/st-845d`)
+- Branch story/st-845d is clean at fd323fa, on base 8cc7c5c. main is at c238c99. Since 8cc7c5c, main has changed only `deploy/compose.yaml`, `deploy/ship.sh`, `tests/test_deploy_config.py`, `docs/walkthroughs/52-postgis-clean-restart.md` and `stories/` files. None of these overlaps the branch's 4 files, so no rebase is needed and story done merges the branch.
+- fd323fa (task A, reviewed clean) holds all code and test work:
+  - `src/fire_exposure/sql/transforms/exposure_daily.sql`:
+    - `version_building` no longer joins mesh_block.
+    - `nearby` carries `mb_code_2021`.
+    - `exposed` and `hit` LEFT JOIN `ref.mesh_block` after their DISTINCT.
+    - The header already cites `docs/research/2026-11-28-exposure-join-order.md`, so that exact filename must be created.
+  - `tests/exposure_plan_helpers.py`: `cte_plan` and `scanned_relations`.
+  - `tests/test_exposure_plan.py::test_exposure_plan_joins_mesh_block_outside_nearby`: proves the `CTE nearby` subtree scans no mesh_block, still probes the building GiST index, and that the plan reads mesh_block elsewhere. It was red before the change (`assert 'mesh_block' not in {'building_v1', 'mesh_block'}`).
+  - `tests/test_exposure.py::test_building_between_inscribed_buffer_and_circle_counts[1000|5000|10000]` (AC3): places a point at bearing pi/128 and r - 0.05 m. It asserts the point is inside ST_DWithin and outside both the quad_segs 8 and quad_segs 32 ST_Buffer polygons, then asserts it is counted at r and above.
+  - `tests/test_exposure.py::test_hotspot_near_two_mesh_blocks_of_one_postal_area_counted_once`: 2 buildings, 1 hotspot.
+- SQL sha256 values:
+  - Worktree `exposure_daily.sql`: 93c14f4967126b1f47dcc8c71a53d958b14b9cea99818ac5a8d7c944f98b9627.
+  - main and d6e082b: 5bb40abb43cea7fc0c42c5e33599a4675ede3ac2ae43ee9d48590ec18dd061ec.
+- Luminosity, read-only check at 2026-12-02T03:27Z:
+  - `current` points to releases/d6e082b9440b2154df65beaea72d49f9d61b0503.
+  - The code image is fire-exposure:d6e082b….
+  - The deployed `/app/src/fire_exposure/sql/transforms/exposure_daily.sql` has sha256 5bb40abb…. Production SQL is unchanged, so the 2026-11-28 timings stand and no re-timing is needed.
+  - The container has Python 3.12.16 and psycopg 3.3.9.
+- Hand-off dir `/private/tmp/claude-501/-Users-jarrodbaker-Documents-bushfire-exposure/aa99207d-a6c3-47a1-93b3-bec9114567e6/scratchpad/st-845d/`:
+  - Present: explain.py, summarise.py, timings/ (16 files: DATE-FORM-N, N=0 is the warm-up), timings.json, timings.md, timings-escalation.md, task-a.md, red-run.txt, full.txt.
+  - No diff files exist yet.
+  - `/tmp/st845d-plan` (the 2026-11-23 dissolved prototypes) is empty. The dissolved-form figures therefore survive only in the board's 2026-11-23 park question, and the note must cite them from there.
+- Changed-branch times read from the saved plans. Each file has exactly one `Merge Left Join` with `Merge Cond: (… radius_m = n_1.radius_m)`.
+
+  | Date | Form | Runs 1 to 3 (ms) | Median (ms) | Median run |
+  |---|---|---|---|---|
+  | 2021-02-02 | prod | 12274.541, 11926.901, 12707.625 | 12274.541 | run 1 |
+  | 2021-02-02 | new | 4014.499, 3613.668, 4697.321 | 4014.499 | run 1 |
+  | 2026-11-17 | prod | 1126.048, 1260.230, 1186.667 | 1186.667 | run 3 |
+  | 2026-11-17 | new | 1007.170, 941.729, 1018.627 | 1007.170 | run 1 |
+
+  Amended AC4 passes on both dates. On whole-statement time, 2026-11-17 is slower (new 6457.9 ms against prod 5648.7 ms). It is reported, not judged.
+- `mart.exposure_current` has no product column. NRT dates are found through `core.hotspot_slice.product = 'NRT'` (migration 1001).
+- No walkthrough 51 exists on the branch or on main. `docs/research/` holds only the 2026-11-23 note.
+- `scripts/scan-identity` prints a 7-line baseline on the branch, all under `stories/`: st-445e:54, st-6527:17 three times, st-6527:33, st-a4a6:187 and st-ae73:32.
+- Local Colima is running and `fire-exposure-testdb` is up.
+- The design doc's lines 117 and 118 stay true (the production form is kept and the comparison is written up), so no design doc edit is needed.
 
 ### Steps
-1. **Tests and SQL (local, task A).**
-   - `tests/exposure_plan_helpers.py`: add `cte_plan(plan, name)` and `scanned_relations(plan)`.
-   - `tests/test_exposure_plan.py`: add `test_exposure_plan_joins_mesh_block_outside_nearby`. It proves the join order. It is red before the change (the `CTE nearby` subtree scans mesh_block) and green after. It also checks that nearby still probes the building GiST index.
-   - `tests/test_exposure.py`: add `test_building_between_inscribed_buffer_and_circle_counts[1000|5000|10000]` for AC3. It asserts the precondition (inside the true circle, outside the quad_segs 8 and 32 polygons), then that the building is counted at r and larger radii. It passes before and after, so it is a guard.
-   - `tests/test_exposure.py`: add `test_hotspot_near_two_mesh_blocks_of_one_postal_area_counted_once`. It proves that `hit` dedups hotspots across mesh blocks of one Postal Area: 2 buildings, 1 hotspot.
-   - Edit the SQL and its header comments. Run the full gates and commit.
-2. **Timings on luminosity (task C, read-only).** Use `explain.py` from the scratchpad. Run EXPLAIN (ANALYZE, BUFFERS) of the full prod and full new SELECT on 2021-02-02 and 2026-11-17: one warm-up run per form, then three interleaved warm runs. The AC4 gate is that the new median is lower than the prod median on both dates. If it fails, stop and escalate.
-3. **Diff on luminosity (task B, read-only, long).** Use `diff.py` with a resumable driver. For every date from 2020-07-01 to 2021-06-30 and every NRT date in mart.exposure_current, run both statements in one REPEATABLE READ READ ONLY transaction, then compare all six columns exactly. The AC2 gate is zero differing rows. If any date differs, stop and escalate.
-4. **Docs (task D).**
-   - New `docs/research/2026-11-28-exposure-join-order.md`. It records the dissolved form as rejected for dense dates, with the 2026-11-23 figures, plus the diff script and counts, the timings and the median-run plans.
+
+1. **Task B, AC2 diff on luminosity (read-only, long, batch 1).**
+   - Preflight:
+     - Release, image and deployed sha.
+     - Building versions; pin the newest loaded version, expected 1.
+     - The NRT date list: dates in `mart.exposure_current` outside 2020-07-01..2021-06-30, each checked against `core.hotspot_slice` for an NRT slice.
+     - Write `diff-dates.txt` and `diff-dates.json`.
+   - `diff.py` runs inside `fire-exposure-code-1`, streamed over ssh stdin, with the new SQL in `NEW_SQL_B64`.
+     - It asserts both shas.
+     - For each date it opens one REPEATABLE READ READ ONLY transaction (with `default_transaction_read_only=on` and `prepare_threshold=None`). Inside it runs the passing count, the deployed production SQL and the new SQL with the exact `compute_exposure` parameters, then rolls back.
+     - It compares all 6 columns exactly, keyed by (poa_code_2021, radius_m), plus whole-list equality and digests.
+     - For information only, it also compares the production rows that have a Postal Area against `mart.exposure_daily`.
+     - Between dates it checks a guard: the 01:50Z to 04:30Z quiet window, active Dagster runs and other active exposure statements.
+   - A resumable driver on lux runs diff.py in chunks of 20 dates and appends to `diff.jsonl`:
+     - On a guard trip it sleeps 300 s.
+     - It pauses at the hard deadline of 2026-12-03T01:45Z, which keeps clear of the osm_monthly tick at 03:41Z.
+     - It stops when any date differs.
+   - `diff_summary.py` writes `diff-summary.json` and `diff-summary.md`.
+   - Gate: every listed date compared, 0 differing rows, 0 per-column differences and identical lists. Otherwise the task writes `diff-escalation.md` and stops.
+2. **Task C, AC4 record from the saved plans (local, batch 1).**
+   - `timings_branch.py` parses `timings/*.txt` for whole-statement Execution Time, changed-branch time, abs_exposed branch time, `CTE nearby` time and JIT.
+   - It writes `timings-branch.json` and `timings-branch.md`.
+   - Gate: the changed-branch median for new is below prod on both dates, and the figures match the expected values above.
+3. **Task D, docs and gates (batch 2, after B and C pass).**
+   - New `docs/research/2026-11-28-exposure-join-order.md` records:
+     - The decision and the change.
+     - The dissolved form rejected for dense dates, with the 2026-11-23 park-question table.
+     - Exactness.
+     - The AC2 diff: setup, diff.py verbatim, dates and counts.
+     - AC4: explain.py verbatim, whole-statement and branch tables, and the amendment made after the result.
+     - The 4 changed-branch median-run plans.
+     - Limits.
    - A superseded pointer in `docs/research/2026-11-23-exposure-query-plans.md`.
-   - `docs/walkthroughs/51-exposure-query-join-order.md` with H2 sections What changed, Why, How to check and Likely questions.
-   - Full gates and commit.
+   - New `docs/walkthroughs/51-exposure-query-join-order.md` with the H2 sections What changed, Why, How to check and Likely questions.
+   - Gates: `uv run pytest -q`, `uv run ruff check && uv run ruff format --check && uv run mypy`, scan-identity printing only the 7 baseline lines, no em dashes, and the SQL sha unchanged.
 
-### Hand-off files
-All hand-off files are in `/private/tmp/claude-501/-Users-jarrodbaker-Documents-bushfire-exposure/aa99207d-a6c3-47a1-93b3-bec9114567e6/scratchpad/st-845d/`:
-- `task-a.md`, `red-run.txt`
-- `explain.py`, `timings/*.txt`, `timings.json`, `timings.md`
-- `diff.py`, `diff-dates.txt`, `diff.jsonl`, `diff-summary.json`, `diff-summary.md`
-
-### Out of scope
-- `deploy/ship.sh`, any write on luminosity, Dagster runs and stack restarts.
-- The design doc, the ops-log and the stories/ board files.
+### Rules for all tasks
+- No commits; the orchestrator commits after review.
+- No edit to `exposure_daily.sql` or any test. Any SQL edit, including a comment, changes the sha that the diff and timings are bound to.
+- Luminosity is read-only:
+  - No scp, mkdir or file writes there.
+  - No DB writes, Dagster runs, restarts or `deploy/ship.sh`.
+  - Never print FIRE_EXPOSURE_DSN.
+- Tracked docs carry no absolute home path, IP, email or ssh username.
+- Out of scope: `deploy/ship.sh`, the design doc, `docs/ops-log.md` and `stories/`.
 
 ## Implementation Notes
 
@@ -92,6 +138,11 @@ On 2026-11-17 the changed branch (Merge Left Join over exposed and hit) took pro
 The unchanged abs_exposed branch took prod 4132.6 / 4340.2 / 5827.4 ms vs new 5401.1 / 5759.3 / 4481.1 ms, with an identical plan in both forms (Incremental Sort spilling about 419 MB). Its spread is larger than the whole saving, so it decides the medians. JIT 67 to 103 ms in both forms. Filed st-970e for the spill.
 State: task A committed on story/st-845d as fd323fa (1140 passed, 1 skipped, 3 deselected; lint and mypy clean; scan-identity 7 baseline lines). AC2 diff and the docs (tasks B and D) have not run. No SQL change was made after timing and the criterion was not relaxed.
 - 2026-12-02T02:00:40.481Z: Jarrod approved option (a) on 2026-12-02. AC4 now reads: from the same three-run sets on 2021-02-02 and 2026-11-17, the median actual total time of the changed branch (the Merge Left Join over exposed and hit) is lower for the new SQL than for production. Whole-statement Execution Times are still reported, but they are not judged. This supersedes AC4 in the 2026-11-28 note. The 2026-11-28 runs are the measurement and need no re-timing unless the production exposure SQL has changed. ACs 1, 2, 3 and 5 are unchanged.
+- 2026-12-02T04:18:49.052Z: Lease heartbeat 2026-12-02T04:18:48Z: build-flow for tasks B, C and D still running.
+- 2026-12-02T04:58:51.646Z: Lease heartbeat 2026-12-02T04:58:50Z: build-flow for tasks B, C and D still running.
+- 2026-12-02T05:38:55.025Z: Lease heartbeat 2026-12-02T05:38:54Z: build-flow for tasks B, C and D still running.
+- 2026-12-02T06:18:57.940Z: Lease heartbeat 2026-12-02T06:18:57Z: build-flow for tasks B, C and D still running.
+- 2026-12-02T06:34:38.301Z: Tasks B, C and D done in build-flow wf_3140f783-785 and reviewed clean, committed as 669abdf. AC2: 380 dates (365 SP 2020-07-01 to 2021-06-30, 15 NRT 2026-11-17 to 2026-12-01) on release d6e082b, 40190 rows each side, 0 differing rows in every column, run 2026-12-02 04:34Z to 05:01Z. AC4 (amended): changed-branch median 12274.5 to 4014.5 ms on 2021-02-02 and 1186.7 to 1007.2 ms on 2026-11-17. Whole-statement medians are reported only. Docs: docs/research/2026-11-28-exposure-join-order.md, a superseded pointer in the 2026-11-23 note, walkthrough 51. build-flow verification: pytest 1140 passed, 1 skipped; ruff and mypy clean. scan-identity: 7 baseline lines, all in stories/.
 
 ## Questions
 
