@@ -35,6 +35,7 @@ SERVICE_UNIT: Final = DEPLOY / "systemd" / "fire-exposure.service"
 ALERT_UNIT: Final = DEPLOY / "systemd" / "fire-exposure-alert@.service"
 SHIP: Final = DEPLOY / "ship.sh"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "24a-deploy-config.md"
+WALKTHROUGH_52: Final = ROOT / "docs" / "walkthroughs" / "52-postgis-clean-restart.md"
 
 OWN_IMAGE: Final = "fire-exposure:${FIRE_EXPOSURE_RELEASE}"
 DAGSTER_SERVICES: Final = ("code", "dagster-webserver", "dagster-daemon")
@@ -465,6 +466,19 @@ def _unit(path: Path) -> dict[str, dict[str, list[str]]]:
     return sections
 
 
+def _seconds(value: str) -> int:
+    match = re.fullmatch(r"(\d+)s", value)
+    assert match is not None, value
+    return int(match.group(1))
+
+
+def test_postgis_stop_grace_period_is_below_the_unit_stop_timeout() -> None:
+    grace = _seconds(_services()["postgis"]["stop_grace_period"])
+    timeout = int(_unit(SERVICE_UNIT)["Service"]["TimeoutStopSec"][0])
+    assert grace > 10
+    assert grace <= timeout - 30
+
+
 def test_service_unit_restarts_on_failure_after_thirty_seconds() -> None:
     service = _unit(SERVICE_UNIT)["Service"]
     assert service["Restart"] == ["on-failure"]
@@ -571,6 +585,29 @@ def test_ship_dry_run_migrates_before_switching_and_restarting(tmp_path: Path) -
     assert first("git archive") < build < migrate < switch < restart
 
 
+def test_ship_dry_run_migrate_does_not_start_dependencies(tmp_path: Path) -> None:
+    result, _ = _ship(tmp_path, "--dry-run", SHA)
+    line = next(line for line in result.stdout.splitlines() if "run --rm" in line)
+    assert "--no-deps" in line
+    assert line.index("--no-deps") < line.index(" code fire-exposure migrate")
+
+
+def test_ship_dry_run_checkpoints_postgis_before_the_restart(tmp_path: Path) -> None:
+    result, _ = _ship(tmp_path, "--dry-run", SHA)
+    lines = result.stdout.splitlines()
+
+    def first(fragment: str) -> int:
+        return next(i for i, line in enumerate(lines) if fragment in line)
+
+    checkpoint = next(
+        i
+        for i, line in enumerate(lines)
+        if "exec -T postgis psql" in line and "CHECKPOINT" in line
+    )
+    assert first("daemon-reload") < checkpoint
+    assert checkpoint < first("systemctl --user restart fire-exposure")
+
+
 def test_ship_dry_run_builds_the_sha_tag_with_both_build_args(tmp_path: Path) -> None:
     result, _ = _ship(tmp_path, "--dry-run", SHA)
     out = result.stdout
@@ -629,6 +666,19 @@ def test_ship_rejects_bad_arguments_with_exit_two(
 def test_walkthrough_has_required_headings_in_order() -> None:
     text = WALKTHROUGH.read_text(encoding="utf-8")
     assert text.startswith("# 24a Deploy config\n")
+    assert "\u2014" not in text
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## What changed",
+        "## Why",
+        "## How to check",
+        "## Likely questions",
+    ]
+
+
+def test_walkthrough_52_has_required_headings_in_order() -> None:
+    text = WALKTHROUGH_52.read_text(encoding="utf-8")
+    assert text.startswith("# 52 PostGIS clean restart\n")
     assert "\u2014" not in text
     headings = [line for line in text.splitlines() if line.startswith("## ")]
     assert headings == [

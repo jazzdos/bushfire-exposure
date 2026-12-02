@@ -11,7 +11,8 @@
 #   4. run the migrations with the new image
 #   5. point ~/projects/fire-exposure/current at the release
 #   6. install the two systemd user units and reload
-#   7. restart fire-exposure.service
+#   7. checkpoint the running PostGIS so the restart's stop is short
+#   8. restart fire-exposure.service
 # The migrations run before the switch, so the daemon never launches runs of
 # new code against an old schema. --dry-run prints the commands and runs none.
 set -euo pipefail
@@ -77,10 +78,17 @@ fi
 
 remote "cd \"$RELEASE\" && docker build -f deploy/Dockerfile -t fire-exposure:$SHA --build-arg FIRE_EXPOSURE_GIT_SHA=$SHA --build-arg FIRE_EXPOSURE_UV_LOCK_SHA256=\"\$(sha256sum uv.lock | cut -d \" \" -f 1)\" ."
 
-remote "cd \"$RELEASE\" && export PATH=\"\$HOME/.local/bin:\$PATH\" FIRE_EXPOSURE_RELEASE=$SHA FIRE_EXPOSURE_UID=\"\$(id -u)\" FIRE_EXPOSURE_GID=\"\$(id -g)\" && OP_SERVICE_ACCOUNT_TOKEN=$TOKEN op run --env-file .env.tpl -- $COMPOSE run --rm -T code fire-exposure migrate"
+# --no-deps: the migrate step must not recreate or restart PostGIS. It needs
+# PostGIS already running.
+remote "cd \"$RELEASE\" && export PATH=\"\$HOME/.local/bin:\$PATH\" FIRE_EXPOSURE_RELEASE=$SHA FIRE_EXPOSURE_UID=\"\$(id -u)\" FIRE_EXPOSURE_GID=\"\$(id -g)\" && OP_SERVICE_ACCOUNT_TOKEN=$TOKEN op run --env-file .env.tpl -- $COMPOSE run --rm -T --no-deps code fire-exposure migrate"
 
 remote "cd \"$BASE\" && ln -sfn \"releases/$SHA\" current.new && mv -T current.new current"
 
 remote "mkdir -p \"\$HOME/.config/systemd/user\" && install -m 0644 \"$RELEASE/deploy/systemd/fire-exposure.service\" \"$RELEASE/deploy/systemd/fire-exposure-alert@.service\" \"\$HOME/.config/systemd/user/\" && systemctl --user daemon-reload"
+
+# The running PostGIS container still carries the old 10 s stop timeout. A
+# CHECKPOINT now shortens the shutdown checkpoint, so the restart's stop does
+# not overrun. A failure stops the ship (set -e) before the restart.
+remote "cd \"$RELEASE\" && export PATH=\"\$HOME/.local/bin:\$PATH\" FIRE_EXPOSURE_RELEASE=$SHA FIRE_EXPOSURE_UID=\"\$(id -u)\" FIRE_EXPOSURE_GID=\"\$(id -g)\" && OP_SERVICE_ACCOUNT_TOKEN=$TOKEN op run --env-file .env.tpl -- $COMPOSE exec -T postgis psql -U postgres -c CHECKPOINT"
 
 remote "systemctl --user restart fire-exposure.service"
