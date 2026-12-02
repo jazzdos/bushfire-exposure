@@ -60,6 +60,11 @@ services:
       retries: 30
     mem_limit: 2g
     cpus: 1.0
+    # PostgreSQL's fast shutdown needs a checkpoint. The 10 s default killed it
+    # mid-checkpoint on 2026-11-28 and caused crash recovery. The other three
+    # services take at most about 30 s to stop, so 60 s keeps the total under
+    # TimeoutStopSec=120 in deploy/systemd/fire-exposure.service.
+    stop_grace_period: 60s
     restart: unless-stopped
     logging: *logging
 
