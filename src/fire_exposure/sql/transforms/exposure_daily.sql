@@ -63,6 +63,18 @@
 -- st-845d also timed a dissolved buffer and kept this pair form; see
 -- docs/research/2026-11-28-exposure-join-order.md.
 --
+-- abs_share is MATERIALIZED. It computes each mesh block's exposed dwellings,
+-- dwellings times its share inside the union, once per radius, and
+-- abs_exposed sums those numbers per Postal Area in mb_code_2021 order, so the
+-- float total does not depend on the plan. The aggregate evaluates its argument
+-- after sorting its input rows, so with the share computed inside sum() every
+-- sorted row carried its mesh block geometry and a copy of the radius's
+-- dissolved buffer: on 2026-11-17 (4294 passing hotspots) that sort spilled
+-- about 419 MB to disk. Without MATERIALIZED the planner inlines abs_share and
+-- the geometry returns to the sort. The terms and their order are unchanged,
+-- so every total is the same to the bit. See
+-- docs/research/2026-12-04-abs-exposed-sort-spill.md.
+--
 -- Psycopg parses the whole text, so a percent sign may appear only in a named
 -- placeholder, and comments follow the same rule.
 
@@ -128,23 +140,26 @@ buffer_union AS (
     CROSS JOIN radius r
     GROUP BY r.radius_m
 ),
+abs_share AS MATERIALIZED (
+    SELECT u.radius_m, m.poa_code_2021, m.mb_code_2021,
+           m.dwellings * CASE
+               WHEN ST_Covers(u.geom, m.geom) THEN 1.0
+               ELSE ST_Area(ST_Intersection(m.geom, u.geom))
+                    / ST_Area(m.geom)
+           END AS dwellings_exposed
+    FROM buffer_union u
+    JOIN ref.mesh_block m
+        ON m.geom IS NOT NULL AND ST_Intersects(m.geom, u.geom)
+    WHERE m.dwellings > 0 AND ST_Area(m.geom) > 0
+),
 abs_exposed AS (
     SELECT s.radius_m, s.poa_code_2021, s.abs_dwellings_exposed
     FROM (
-        SELECT u.radius_m, m.poa_code_2021,
-               sum(
-                   m.dwellings * CASE
-                       WHEN ST_Covers(u.geom, m.geom) THEN 1.0
-                       ELSE ST_Area(ST_Intersection(m.geom, u.geom))
-                            / ST_Area(m.geom)
-                   END
-                   ORDER BY m.mb_code_2021
-               )::double precision AS abs_dwellings_exposed
-        FROM buffer_union u
-        JOIN ref.mesh_block m
-            ON m.geom IS NOT NULL AND ST_Intersects(m.geom, u.geom)
-        WHERE m.dwellings > 0 AND ST_Area(m.geom) > 0
-        GROUP BY u.radius_m, m.poa_code_2021
+        SELECT a.radius_m, a.poa_code_2021,
+               sum(a.dwellings_exposed ORDER BY a.mb_code_2021)::double precision
+                   AS abs_dwellings_exposed
+        FROM abs_share a
+        GROUP BY a.radius_m, a.poa_code_2021
     ) s
     WHERE s.abs_dwellings_exposed > 0
 ),

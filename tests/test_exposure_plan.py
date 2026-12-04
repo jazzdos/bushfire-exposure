@@ -84,3 +84,24 @@ def test_exposure_plan_joins_mesh_block_outside_nearby(db_dsn: str) -> None:
     assert ph.probes_index(nearby, ph.building_gist_indexes(conn, version)), text
     assert "mesh_block" not in ph.scanned_relations(nearby), text
     assert "mesh_block" in ph.scanned_relations(plan), ph.plan_text(plan)
+
+
+# A sort carrying a mesh block geometry or the dissolved buffer spills on dense dates.
+@pytest.mark.db
+def test_exposure_plan_sorts_no_geometry_for_the_dwellings_sum(db_dsn: str) -> None:
+    conn, version = fixture_with_old_dates(db_dsn, 3)
+    ph.load_day(conn, NEW_DAY, UNDERESTIMATED_NEW_HOTSPOTS, 7.0)
+    ph.analyze_inputs(conn)
+    plan = ph.explain_exposure(conn, NEW_DAY, version, verbose=True)
+    text = ph.plan_text(plan)
+    # Precondition: the ordered dwellings sum still sorts its rows by mesh block code.
+    assert ph.sorts_keyed_on(plan, "mb_code_2021"), text
+    carried = sorted(
+        {
+            output
+            for column in ("poa_code_2021", "mb_code_2021")
+            for node in ph.sorts_keyed_on(plan, column)
+            for output in ph.geometry_outputs(node)
+        }
+    )
+    assert carried == [], text
