@@ -621,3 +621,67 @@ Story st-ae73 shipped main d6e082b9440b2154df65beaea72d49f9d61b0503 (commit d6e0
   5. This entry exists with the shipped sha, the previous release and the checks above, and no container names, IP addresses, home paths or MAP_KEY: Met.
   6. `docs/walkthroughs/50-ship-osm-fallback.md` exists with the four H2 sections: Met.
   7. `scripts/scan-identity` adds no lines beyond the accepted baseline: Met, read this way. It adds no lines beyond the 6-line baseline in `stories/` board files (st-445e:54, st-6527:17 three times, st-6527:33, st-a4a6:187), and none come from this story's files.
+
+## 2026-12-04 Verification ships for the PostGIS clean restart
+
+Story st-f0bf carries the runtime acceptance criteria of story st-1551: the 60 s PostGIS `stop_grace_period` in `deploy/compose.yaml`, `--no-deps` on the migrate step, and a CHECKPOINT before the restart in `deploy/ship.sh`. Two ships were run with Jarrod's approval, the first on 2026-12-02 and the second on 2026-12-04, after his decision to ship main and judge AC2 on that restart. The first ship could not show the 60 s path. The second did.
+
+Story text slip: docker has no `HostConfig.StopTimeout`. The field read in both ships is `.Config.StopTimeout`.
+
+### Ship 1, 2026-12-02
+
+Shipped `c238c9939c5d918ade1321a5d7b5e4afb9b1b157` (contains st-1551, not st-845d) from release `d6e082b9440b2154df65beaea72d49f9d61b0503`.
+
+- **Preflight** (06:57Z).
+  - All four containers up, PostGIS and code healthy. 0 Dagster runs in progress.
+  - The old PostGIS stop timeout key was absent, so the Docker default of 10 s applied.
+- **Ship.**
+  - `deploy/ship.sh` ran 06:57:58Z to 06:58:45Z, exit 0.
+  - The migrate step with `--no-deps` had nothing to apply.
+  - CHECKPOINT ran 06:58:07.6 to 06:58:32.1 (24.4 s; write 0.115 s, sync 0.185 s, 41 buffers).
+- **Restart and database recovery.**
+  - Old PostGIS log: fast shutdown request 06:58:35.198, shutdown checkpoint 06:58:36.333 to 06:58:44.099 (7.9 s, 14 buffers). There is no "database system is shut down" line.
+  - Docker events: SIGINT 06:58:35.199 and SIGKILL 06:58:45.216, exit 137. That is the old 10 s timeout.
+  - New PostGIS log: "database system was shut down at 2026-12-02 06:58:42 UTC", ready at 06:58:53.45, no recovery line. New stop timeout 60.
+  - Stack downtime about 41 s, against 19 min on 2026-11-28.
+  - Cause of the kill: the systemd unit has no `ExecStop`, so `systemctl --user restart` signals the foreground `docker compose up` started on 2026-11-28 from the `compose.yaml` that predated st-1551. That process stops PostGIS with the old 10 s. The 60 s grace applies from the next restart.
+- **Post-ship checks** (07:00Z).
+  - `current` points at c238c99, the images and the git sha in the code container match, and all containers are healthy.
+  - 0 pending migrations, code location `fire_exposure` LOADED, schedules and sensor unchanged, run counts unchanged.
+- **Acceptance criteria on this ship.** AC1 met (st-1551 shipped, st-845d not included, time and run rules held) and AC3 met. AC2 not met on this ship, for the reason above.
+
+### Ship 2, 2026-12-04
+
+Shipped `5a11dc5c0c167a1a85089a05c02653423cf15cff` (main, previous release `c238c9939c5d918ade1321a5d7b5e4afb9b1b157`). The wording "not st-845d" in the story description and in AC1 applied to the first ship only. AC1 was met on 2026-12-02.
+
+Changes since c238c99 in shipped code: only `src/fire_exposure/sql/transforms/exposure_daily.sql` (st-845d and st-970e). No migrations and no deploy changes.
+
+- **Preflight** (luminosity clock 12:55:34Z to 12:56:01Z, inside the 04:30Z to 15:00Z window).
+  - Deployed release c238c99. Four containers up: code and PostGIS healthy, Dagster webserver and daemon up.
+  - 0 Dagster runs in progress, rechecked at 12:56:01Z. Run counts 808 (SUCCESS 452, CANCELED 350, FAILURE 6).
+  - Schedules: `daily_refresh` and `osm_monthly` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED. Sensor `run_failure_alert` RUNNING. Code location LOADED. The next `daily_refresh` tick, 2026-12-05T02:17Z, was not touched.
+  - PostGIS `.Config.StopTimeout` was 60.
+  - Old release `exposure_daily.sql` sha256 `5bb40abb43cea7fc0c42c5e33599a4675ede3ac2ae43ee9d48590ec18dd061ec`.
+  - `deploy/ship.sh --dry-run` exited 0 with 8 commands: `--no-deps` on migrate (command 4), CHECKPOINT at command 7 between `daemon-reload` and the restart.
+- **Ship.**
+  - Luminosity clock at the start of `deploy/ship.sh`: 12:56:06Z, no Dagster run in progress. Ended 12:56:22Z, exit 0, wall 16.4 s.
+  - The migrate step printed "no migrations to apply". CHECKPOINT printed its result.
+- **Restart and database recovery.**
+  - Old PostGIS log, captured before the container was removed: CHECKPOINT (immediate force wait) 12:56:17.13 to 12:56:18.47 (1.337 s). "received fast shutdown request" 12:56:21.41. Shutdown checkpoint 12:56:21.75 to 12:56:22.45 (0.918 s, 1 buffer). "database system is shut down" 12:56:22.64.
+  - Docker events: kill signal 2 (SIGINT) at 12:56:21, stop and die at 12:56:22 with exit code 0, destroy at 12:56:24. No signal 9 and no exit 137.
+  - Stop order: Dagster daemon 12:56:18, webserver 12:56:18, code 12:56:20, PostGIS 12:56:21.
+  - New PostGIS log: no "automatic recovery", "not properly shut down", "redo starts" or "invalid record" line. "database system was shut down at 2026-12-04 12:56:22 UTC" at 12:56:26.72, "database system is ready to accept connections" at 12:56:27.28. New `.Config.StopTimeout` 60.
+  - Downtime: PostGIS down 12:56:22 to 12:56:27.3 (about 5 s). Whole stack from the first stop (12:56:18) to the code container healthy (12:56:43), about 25 s. Webserver and daemon up at 12:56:43.
+- **Post-ship checks** (12:57:15Z).
+  - `current` points at `5a11dc5c0c167a1a85089a05c02653423cf15cff`. The code, webserver and daemon images are for that sha, and `FIRE_EXPOSURE_GIT_SHA` in the code container matches.
+  - Code container healthy, PostGIS healthy, webserver and daemon up.
+  - Migrations pending 0: `meta.schema_migrations` holds 12 rows against 12 migration files.
+  - Code location `fire_exposure` LOADED. Schedules and sensor identical to the preflight listing. Run counts unchanged at 808 (SUCCESS 452, CANCELED 350, FAILURE 6), none in progress.
+  - Deployed `exposure_daily.sql` sha256 `d65e3fb3e9d62c395818ae1645e942e30b20d819c50b35d095ee1abd4448a34c`. It equals the same file at the shipped commit and the value st-970e measured (`d65e3fb3e9d62c395818ae1645e942e30b20d819c50b35d095ee1abd4448a34c`).
+- **Cleanup.** The detached log follower was stopped and its file on luminosity removed. The raw logs and readings are kept outside the repo. No tracked file was edited by either ship.
+- **Acceptance criteria.**
+  1. A ship of a main commit that contains st-1551 runs on luminosity under the approved time and run rules: Met. Ship 1 (c238c99, which also excludes st-845d as the criterion states) on 2026-12-02 and ship 2 (5a11dc5) on 2026-12-04 both started inside the allowed window with 0 runs in progress.
+  2. The old PostGIS log captured before removal shows the fast shutdown request followed by "database system is shut down": Not met on ship 1, met on ship 2. Ship 1 was SIGKILLed 10 s after SIGINT and logged no "database system is shut down" line, because the running compose process predated st-1551. Ship 2 logged the request at 12:56:21.41 and "database system is shut down" at 12:56:22.64, with exit code 0 and no SIGKILL.
+  3. The new PostGIS log has no automatic recovery line and the new stop timeout reads 60: Met on both ships. Ship 1 read 60 on the new container, and ship 2 read 60 before and after.
+  4. This entry exists with the readings, and walkthrough 52 records the result under How to check: Met.
+  5. `uv run pytest -q` and the lint gate pass, and `scripts/scan-identity` adds no line: Met. Its output is byte-identical to the output before the doc edits (8 lines, all in `stories/` board files, none from this story's files).

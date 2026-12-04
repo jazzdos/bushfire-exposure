@@ -30,7 +30,10 @@ uv run pytest -q
 
 `deploy/ship.sh --dry-run <sha>` prints the checkpoint line between the `daemon-reload` line and the restart line, and `--no-deps` on the migrate line.
 
-Verification ship: pending in story st-f0bf, recorded in docs/ops-log.md once a main commit containing this change is shipped.
+Verification ship result, readings in `docs/ops-log.md` under `2026-12-04 Verification ships for the PostGIS clean restart`:
+
+- 2026-12-02, `c238c99`: no crash recovery, about 41 s downtime, new stop timeout 60. The old PostGIS container was killed at 10 s with exit 137 and no "database system is shut down" line, because the running compose process predated this change. Its shutdown checkpoint had completed.
+- 2026-12-04, `5a11dc5c0c167a1a85089a05c02653423cf15cff`: the old log shows the fast shutdown request at 12:56:21.41 and then "database system is shut down" at 12:56:22.64. Docker recorded SIGINT and exit code 0, with no SIGKILL. The new log has no recovery line and the stop timeout reads 60. PostGIS was down about 5 s.
 
 ## Likely questions
 
@@ -38,4 +41,4 @@ Verification ship: pending in story st-f0bf, recorded in docs/ops-log.md once a 
 - Why not raise `TimeoutStopSec` instead? Docker enforces the container stop timeout separately, so a longer systemd timeout does not stop docker killing PostGIS at 10 s.
 - Does the checkpoint block writes? No. A CHECKPOINT flushes dirty buffers and normal sessions continue. Dagster runs should still be idle during a ship.
 - What if PostGIS is not running when the checkpoint step runs? `exec` fails, the ship stops before the restart, and nothing is restarted. Start the stack, then ship again.
-- Was this change shipped? Not yet. ship.sh ships only main commits, so the verification ship is story st-f0bf.
+- Was this change shipped? Yes, twice. The first ship, on 2026-12-02, could not show the 60 s path. The systemd unit has no `ExecStop`, so `systemctl --user restart` signals the `docker compose up` process started on 2026-11-28, before this change, and that process stops PostGIS with the old 10 s timeout. The container was killed at 10 s. The second ship, on 2026-12-04, restarted PostGIS from the container created with the 60 s timeout. It stopped cleanly with exit code 0.
