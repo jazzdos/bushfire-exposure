@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Identity scan from STANDARDS section 5, plus one filter dropping exact 127.0.0.1 and 0.0.0.0 matches.
+# Identity scan from STANDARDS section 5, with these filters applied to matches:
+# noreply addresses; the exact loopback and any-address literals; a bare
+# home-directory or Users prefix; a lower-case angle-bracket placeholder after
+# either prefix; and the container path app under the home prefix only.
+# Trailing sentence dots are ignored. Everything else is reported, including
+# names that merely start with app.
 # The home-directory alternative in the regex is written with a one-character
 # class so the script's own text does not match it; the matched set is unchanged.
 set -euo pipefail
@@ -11,7 +16,7 @@ cd "$top"
 # grep exits 1 for "no match" and above 1 for errors. The inner wrapper maps 0
 # and 1 to success and anything else to 255, which makes xargs stop and fail.
 scan_files() {
-  grep -HnoE '/Users/[A-Za-z0-9._<>-]*|/hom[e]/|([0-9]{1,3}\.){3}[0-9]{1,3}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' "$@" || {
+  grep -HnoE '/Users/(\.*/)*[A-Za-z0-9._<>-]*|/hom[e]/(\.*/)*[A-Za-z0-9._<>@-]*|([0-9]{1,3}\.){3}[0-9]{1,3}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' "$@" || {
     rc=$?
     [ "$rc" -eq 1 ] || exit 255
   }
@@ -20,7 +25,8 @@ export -f scan_files
 drop() { grep -vE "$1" || [ "$?" -eq 1 ]; }
 found=$(git ls-files -z -- . ':!*.lock' ':!*.lockb' ':!*package-lock.json' \
   | xargs -0 bash -c 'scan_files "$@"' _ \
-  | drop 'users\.noreply\.github\.com$|:(/Users/(<name>)?|noreply@anthropic\.com)$' \
+  | drop 'users\.noreply\.github\.com$|:noreply@anthropic\.com$' \
+  | drop ':(/Users/|/hom[e]/)(<[a-z]+>)?\.*$|:/hom[e]/app\.*$' \
   | drop ':(127\.0\.0\.1|0\.0\.0\.0)$') || {
   echo 'scan-identity: scan could not complete' >&2
   exit 2
