@@ -96,7 +96,7 @@ Expected: no output apart from the known hit in the st-445e story file.
 
 ## Likely questions
 
-**What does step H2 need to create?** One item, `fire-exposure`, in the `luminosity` vault, with five fields named exactly like the variables: `FIRMS_MAP_KEY`, `POSTGRES_PASSWORD`, `DISCORD_WEBHOOK_URL`, `KUMA_PUSH_URL` and `FIRE_EXPOSURE_BIND_ADDR`. The bind address is in 1Password because it is luminosity's LAN address, which must not appear in a tracked file.
+**What does step H2 need to create?** One item, `fire-exposure`, in the `luminosity` vault, with five fields named exactly like the variables: `FIRMS_MAP_KEY`, `POSTGRES_PASSWORD`, `DISCORD_WEBHOOK_URL`, `KUMA_PUSH_URL` and `FIRE_EXPOSURE_BIND_ADDR`. The bind address is in 1Password because it is luminosity's tailnet address (set at H2 on 2026-11-22; the first version of this story wrote LAN, and st-592f changed it to tailnet), which must not appear in a tracked file.
 
 **What happens when a migration fails?** `ship.sh` stops. The symlink and the running stack stay on the old release. Migrations are forward-only, so rolling back code to an older sha does not undo a schema change.
 
@@ -104,7 +104,7 @@ Expected: no output apart from the known hit in the st-445e story file.
 
 **Why does the unit run `compose up` in the foreground instead of `up -d`?** systemd then supervises compose itself. If compose exits, systemd sees it and restarts the unit. Stopping the unit sends SIGTERM to compose, which stops the containers. The containers also have `restart: unless-stopped` for crashes inside a running stack.
 
-**Will the stack start at boot?** User units start at boot only when lingering is enabled for the login user. S24b checks this on luminosity. A user unit cannot order itself after the system `network-online.target`, so on a boot where the LAN address is not up yet the first `up` fails to bind and `Restart=on-failure` tries again 30 seconds later.
+**Will the stack start at boot?** User units start at boot only when lingering is enabled for the login user. S24b checks this on luminosity. A user unit cannot order itself after the system `network-online.target`. The bind address is the tailnet address, so if tailscaled is late at boot the first `up` fails to bind and `Restart=on-failure` retries every 30 seconds until tailscaled is up. While Tailscale is down, `luminosity.local` cannot reach the UI.
 
 **Why is DAGSTER_HOME not on the data disk?** It holds only the instance config, which is mounted read-only, and Dagster's scratch telemetry files. Persistent Dagster data is either in the `dagster` database or in `/mnt/data/fire-exposure/dagster`.
 
