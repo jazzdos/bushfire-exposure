@@ -8,7 +8,7 @@ discovered_from: st-e5b7
 touches: [docs/ops-log.md, docs/walkthroughs/**]
 exclusive: false
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-04
 ---
 
 ## Description

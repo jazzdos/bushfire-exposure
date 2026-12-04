@@ -9,7 +9,7 @@ discovered_from: st-694b
 touches: [deploy/compose.yaml, deploy/ship.sh, docs/research/2026-11-23-exposure-query-plans.md, docs/research/2026-11-28-exposure-join-order.md, docs/walkthroughs/51-exposure-query-join-order.md, docs/walkthroughs/52-postgis-clean-restart.md, src/fire_exposure/sql/transforms/exposure_daily.sql, stories/st-1551-stop-deploy-ship-sh-restarts-from-killin.md, stories/st-845d-switch-the-exposure-building-count-to-th.md, stories/st-970e-stop-the-abs-exposed-sort-spilling-to-di.md, stories/st-f0bf-ship-st-1551-to-luminosity-and-verify-a.md, tests/exposure_plan_helpers.py, tests/test_deploy_config.py, tests/test_exposure.py, tests/test_exposure_plan.py]
 exclusive: false
 created: 2026-11-23
-updated: 2026-12-02
+updated: 2026-12-04
 parked_complexity: hard
 ---
 

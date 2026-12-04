@@ -8,7 +8,7 @@ discovered_from: st-66d1
 touches: [docs/plans/2026-11-20-bushfire-exposure-design.md, docs/walkthroughs/24a-deploy-config.md]
 exclusive: false
 created: 2026-11-22
-updated: 2026-11-22
+updated: 2026-12-04
 parked_complexity: routine
 ---
 
@@ -29,6 +29,8 @@ At the st-66d1 first deploy (2026-11-22) the fire-exposure vault item's FIRE_EXP
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-12-04T12:52:59.146Z: Jarrod's answer, 2026-12-04: keep tailnet. The Dagster webserver keeps binding luminosity's tailnet address. A worker updates the design doc and walkthrough 24a to say so, including the boot-time retry (Restart=on-failure every 30 s until tailscaled is up) and that luminosity.local cannot reach the UI while Tailscale is down. Tracked files must not contain the address itself.
 
 ## Questions
 
