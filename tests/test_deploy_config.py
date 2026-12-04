@@ -36,6 +36,8 @@ ALERT_UNIT: Final = DEPLOY / "systemd" / "fire-exposure-alert@.service"
 SHIP: Final = DEPLOY / "ship.sh"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "24a-deploy-config.md"
 WALKTHROUGH_52: Final = ROOT / "docs" / "walkthroughs" / "52-postgis-clean-restart.md"
+DESIGN: Final = ROOT / "docs" / "plans" / "2026-11-20-bushfire-exposure-design.md"
+WALKTHROUGH_56: Final = ROOT / "docs" / "walkthroughs" / "56-tailnet-bind-docs.md"
 
 OWN_IMAGE: Final = "fire-exposure:${FIRE_EXPOSURE_RELEASE}"
 DAGSTER_SERVICES: Final = ("code", "dagster-webserver", "dagster-daemon")
@@ -679,6 +681,58 @@ def test_walkthrough_has_required_headings_in_order() -> None:
 def test_walkthrough_52_has_required_headings_in_order() -> None:
     text = WALKTHROUGH_52.read_text(encoding="utf-8")
     assert text.startswith("# 52 PostGIS clean restart\n")
+    assert "\u2014" not in text
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## What changed",
+        "## Why",
+        "## How to check",
+        "## Likely questions",
+    ]
+
+
+# ------------------------------------------------------ tailnet bind docs
+
+
+def test_design_doc_says_the_webserver_binds_the_tailnet_address() -> None:
+    text = DESIGN.read_text(encoding="utf-8")
+    assert "luminosity's LAN address" not in text
+    assert "LAN bind address" not in text
+    for needle in (
+        "FIRE_EXPOSURE_BIND_ADDR",
+        "tailnet",
+        "st-20e4",
+        "2026-11-22",
+        "2026-12-04",
+        "Restart=on-failure",
+        "30 s",
+        "luminosity.local",
+        "tailscaled",
+    ):
+        assert needle in text, needle
+
+
+def test_walkthrough_24a_says_the_webserver_binds_the_tailnet_address() -> None:
+    text = WALKTHROUGH.read_text(encoding="utf-8")
+    assert "luminosity's LAN address" not in text
+    assert "LAN address is not up" not in text
+    for needle in ("tailnet", "tailscaled", "Restart=on-failure", "luminosity.local"):
+        assert needle in text, needle
+    assert any(needle in text for needle in ("30 seconds", "30 s"))
+
+
+def test_docs_name_no_ip_address() -> None:
+    for path in (DESIGN, WALKTHROUGH, WALKTHROUGH_56):
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        found = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text))
+        assert found <= {"127.0.0.1"}, (path.name, found)
+
+
+def test_walkthrough_56_has_required_headings_in_order() -> None:
+    text = WALKTHROUGH_56.read_text(encoding="utf-8")
+    assert text.startswith("# 56 Webserver binds the tailnet address\n")
     assert "\u2014" not in text
     headings = [line for line in text.splitlines() if line.startswith("## ")]
     assert headings == [
