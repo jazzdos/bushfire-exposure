@@ -9,6 +9,7 @@ touches: [deploy, docs/ops-log.md, docs/walkthroughs]
 exclusive: false
 created: 2026-12-04
 updated: 2026-12-04
+parked_complexity: hard
 ---
 
 ## Description
@@ -42,3 +43,48 @@ st-7b54 (docs/research/2026-12-04-postgis-fsync-latency.md) found that the PostG
 ## Implementation Notes
 
 ## Questions
+
+- 2026-12-04T16:18:12.321Z: Two blockers stop this story. I checked both read-only on luminosity between 16:14Z and 16:20Z on 2026-12-04 and changed nothing. Please answer both parts.
+
+1. Creating the directory needs sudo, and the copy needs root or the postgres uid.
+- The root SSD filesystem is /dev/mapper/ubuntu--vg-ubuntu--lv (ext4 on /, 232G free). Outside the home directory, nothing on it is writable by the login user (1000:1000): /, /srv, /opt and /var/lib are root:root 0755.
+- The current data directory /mnt/data/fire-exposure/pg is 999:1000, mode 0700. uid 999 is postgres in the PostGIS image. It holds 30 directories (999:999, 0700) and 2552 files (999:999, 0600), 836,692,054 bytes in total.
+- The login user cannot read that directory and cannot create a directory owned by 999.
+
+The luminosity precedent is /srv/envhealth: a directory under root-owned /srv, owned by the login user. Following it, please run these on luminosity:
+
+```
+sudo mkdir -p /srv/fire-exposure/pg
+sudo chown 1000:1000 /srv/fire-exposure
+sudo chmod 0755 /srv/fire-exposure
+sudo chown 999:1000 /srv/fire-exposure/pg
+sudo chmod 0700 /srv/fire-exposure/pg
+```
+
+You can pick another path instead. It goes only into untracked host config.
+
+With that directory in place, the copy needs no root if it runs as the owner of the data. After the clean stop it would be:
+
+```
+docker run --rm --network none --user 999:999 -v /mnt/data/fire-exposure/pg:/src:ro -v /srv/fire-exposure/pg:/dst <pinned PostGIS image> cp -a /src/. /dst/
+```
+
+A manifest diff of both trees (owner, group, type, mode and size for each path) would then check the copy. Either approve this non-root uid 999 container for the copy, or say that you will run `sudo cp -a /mnt/data/fire-exposure/pg/. /srv/fire-exposure/pg/` yourself during the stop.
+
+2. The compose change cannot be shipped inside this story.
+- deploy/ship.sh exits unless the sha is on main (`git merge-base --is-ancestor "$SHA" main`). Walkthrough 50 already rejected shipping a story branch.
+- The merge mode in .agents/shousper-stories/config.json is self, so this branch reaches main only when the story is done. That is after the move the change is meant to enable.
+
+Choose one:
+- (a) Split the story (recommended). This story keeps only the tracked change and self-merges:
+  - the bind-mount source in deploy/compose.yaml becomes `${FIRE_EXPOSURE_PG_DATA:?...}`, a required value with no default;
+  - deploy/ship.sh and deploy/systemd/fire-exposure.service read the value from the untracked ~/.config/fire-exposure/host.env (the directory already holds logrotate.conf);
+  - tests go in tests/test_deploy_config.py, and walkthrough 55 describes the change.
+
+  A follow-up ops story then does the move, as st-1551 and st-f0bf did. It writes host.env with the old path and ships main, which changes no behaviour. In the 16:10Z to 00:30Z window it takes the AC1 readings, stops the stack cleanly, copies the data, sets host.env to the new path and starts the stack. It records AC2 to AC5 in docs/ops-log.md and its own walkthrough.
+- (b) Keep one story. The orchestrator self-merges the tracked commit to main before the move, then ships main and moves inside this story, with the readings in a second merge.
+- (c) Ship the story-branch commit by bypassing the main check. Not recommended.
+
+Why no default for the value: if the host value went missing after the move, a default equal to the old path would start PostGIS on the stale rollback copy without any error. Every write since the move would be lost from the running database. A required value makes every compose call fail loudly instead, which matches the existing x-required guards.
+
+A naming detail for AC1: backup.sh names each dump by luminosity's local date (AEDT). The dump taken at 2026-12-04 15:30:35Z is therefore 2026-12-05.dump, and 2026-12-04.dump was taken on 2026-12-03 at 15:30Z. The AC1 check will use the dump named by luminosity's local date on the day of the move, read with pg_restore --list.
