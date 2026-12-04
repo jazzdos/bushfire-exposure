@@ -24,6 +24,9 @@ MAX_PLAN_CHARS: Final = 6_000
 _INDEX_SCAN_TYPES: Final = frozenset(
     {"Index Scan", "Index Only Scan", "Bitmap Index Scan"}
 )
+_SORT_TYPES: Final = frozenset({"Sort", "Incremental Sort"})
+# A bare geometry column such as m.geom or m_2.geom, or the dissolved buffer expression.
+_GEOMETRY_OUTPUT: Final = re.compile(r"[a-z_0-9]+\.geom|\(st_unaryunion\(.*", re.S)
 _PASSING_CTE: Final = re.compile(r"passing AS NOT MATERIALIZED \(.*?\n\),\n", re.S)
 
 
@@ -125,10 +128,15 @@ def transform_params(day: date, version: int) -> dict[str, Any]:
 
 
 def _explain(
-    conn: psycopg.Connection[Any], query: str, params: Mapping[str, Any]
+    conn: psycopg.Connection[Any],
+    query: str,
+    params: Mapping[str, Any],
+    *,
+    verbose: bool = False,
 ) -> dict[str, Any]:
+    options = "EXPLAIN (VERBOSE, FORMAT JSON) " if verbose else "EXPLAIN (FORMAT JSON) "
     row = conn.execute(
-        "EXPLAIN (FORMAT JSON) " + query,  # type: ignore[arg-type]  # file text
+        options + query,  # type: ignore[arg-type]  # file text
         params,
     ).fetchone()
     assert row is not None
@@ -137,11 +145,14 @@ def _explain(
 
 
 def explain_exposure(
-    conn: psycopg.Connection[Any], day: date, version: int
+    conn: psycopg.Connection[Any], day: date, version: int, *, verbose: bool = False
 ) -> dict[str, Any]:
     """The root plan node of the exposure transform for `day`."""
     return _explain(
-        conn, exposure.TRANSFORM_PATH.read_text(), transform_params(day, version)
+        conn,
+        exposure.TRANSFORM_PATH.read_text(),
+        transform_params(day, version),
+        verbose=verbose,
     )
 
 
@@ -180,6 +191,26 @@ def plan_nodes(node: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
     yield node
     for child in node.get("Plans", []):
         yield from plan_nodes(child)
+
+
+def sorts_keyed_on(plan: Mapping[str, Any], column: str) -> list[Mapping[str, Any]]:
+    """Every Sort or Incremental Sort node whose Sort Key mentions `column`."""
+    return [
+        node
+        for node in plan_nodes(plan)
+        if node.get("Node Type") in _SORT_TYPES
+        and any(column in str(key) for key in node.get("Sort Key", []))
+    ]
+
+
+def geometry_outputs(node: Mapping[str, Any]) -> list[str]:
+    """The geometry columns and dissolved buffers a node outputs.
+
+    Needs the plan from EXPLAIN VERBOSE, which lists each node's Output.
+    """
+    return [
+        str(o) for o in node.get("Output", []) if _GEOMETRY_OUTPUT.fullmatch(str(o))
+    ]
 
 
 def probes_index(plan: Mapping[str, Any], index_names: set[str]) -> bool:

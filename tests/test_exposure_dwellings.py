@@ -1,5 +1,6 @@
 """Tests for the ABS dwellings check in the exposure transform (migration 1701)."""
 
+import math
 from datetime import date
 from typing import Any
 
@@ -14,6 +15,15 @@ TOL = 1e-6
 FAR_MB = "50000000099"
 
 _DISC = "ST_Buffer(ST_SetSRID(ST_MakePoint(%s, %s), 9473), 1000)"
+_SHARES_SQL = (
+    "WITH u AS (SELECT ST_UnaryUnion(ST_Collect(ST_Buffer(h.geom, %s::integer))) "
+    "AS geom FROM core.hotspot h) "
+    "SELECT m.mb_code_2021, m.dwellings * CASE WHEN ST_Covers(u.geom, m.geom) "
+    "THEN 1.0 "
+    "ELSE ST_Area(ST_Intersection(m.geom, u.geom)) / ST_Area(m.geom) END "
+    "FROM u JOIN ref.mesh_block m ON ST_Intersects(m.geom, u.geom) "
+    "ORDER BY m.mb_code_2021"
+)
 
 
 @pytest.fixture
@@ -194,3 +204,41 @@ def test_rerun_is_byte_identical_with_fractional_shares(
     assert any(r[4] != round(r[4]) for r in eh.abs_rows(conn))
     _compute(conn)
     assert eh.mart_checksum(conn) == first
+
+
+@pytest.mark.db
+def test_dwellings_sum_follows_mesh_block_code_order(
+    conn: psycopg.Connection[Any],
+) -> None:
+    """abs_dwellings_exposed adds the mesh blocks' shares in mb_code_2021 order.
+
+    Float addition is not associative, so another order can change the last bit
+    and the history content hash.
+    """
+    _loaded_version(conn)
+    codes = [f"500000{k:05d}" for k in range(1, 13)]
+    for k in reversed(range(12)):
+        angle = 2 * math.pi * k / 12
+        eh.add_mesh_block(
+            conn,
+            codes[k],
+            "6001",
+            dwellings=3 + k,
+            geom=eh.square(
+                X0 + 1000 * math.cos(angle), Y0 + 1000 * math.sin(angle), 300 + 17 * k
+            ),
+        )
+    eh.add_hotspot(conn, "H1", X0, Y0)
+    shares = [row[1] for row in conn.execute(_SHARES_SQL, (1000,)).fetchall()]
+    assert len(shares) == 12
+    # Explicit loops: Python 3.12's sum() compensates float addition.
+    in_code_order = 0.0
+    for s in shares:
+        in_code_order += s
+    reversed_order = 0.0
+    for s in reversed(shares):
+        reversed_order += s
+    # Precondition: the two orders differ in the last bit.
+    assert in_code_order != reversed_order
+    _compute(conn)
+    assert _dwellings_by_radius(conn, "6001")[1000][0] == in_code_order
