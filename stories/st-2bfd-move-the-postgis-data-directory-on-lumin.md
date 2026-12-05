@@ -4,11 +4,11 @@ title: Move the PostGIS data directory on luminosity from the USB disk to the SS
 type: chore
 priority: P2
 complexity: hard
-depends_on: [st-f0bf]
+depends_on: [st-f0bf, st-1950]
 touches: [deploy, docs/ops-log.md, docs/walkthroughs]
 exclusive: false
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 parked_complexity: hard
 ---
 
@@ -41,6 +41,8 @@ st-7b54 (docs/research/2026-12-04-postgis-fsync-latency.md) found that the PostG
 ## Implementation Plan
 
 ## Implementation Notes
+
+- 2026-12-05T03:57:41.388Z: Jarrod's answers, 2026-12-05: (1) approved: create /srv/fire-exposure/pg with a one-off root container through the docker group (sudo is not available without a password since media-server ADR 0010), with owner 1000:1000 mode 0755 on /srv/fire-exposure and owner 999:1000 mode 0700 on pg, as in the park question. (2) approved: copy the cleanly stopped data with a throwaway non-root uid 999 container with no network, then compare owner, group, type, mode and size of every path in both trees. (3) split, option (a): st-1950 makes the bind-mount source a required value read from an untracked host env file and merges first. This story then writes the host env file with the old path, ships main (no behaviour change), takes the AC1 readings, stops the stack cleanly, creates the directory, copies, points the host env file at the new path, starts the stack and checks AC2 to AC6. Time rules unchanged: never 01:50Z to 04:30Z or 15:20Z to 16:10Z, never with a Dagster run in progress.
 
 ## Questions
 
