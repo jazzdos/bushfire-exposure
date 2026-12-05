@@ -12,7 +12,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
@@ -38,6 +38,9 @@ WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "24a-deploy-config.md"
 WALKTHROUGH_52: Final = ROOT / "docs" / "walkthroughs" / "52-postgis-clean-restart.md"
 DESIGN: Final = ROOT / "docs" / "plans" / "2026-11-20-bushfire-exposure-design.md"
 WALKTHROUGH_56: Final = ROOT / "docs" / "walkthroughs" / "56-tailnet-bind-docs.md"
+WALKTHROUGH_58: Final = (
+    ROOT / "docs" / "walkthroughs" / "58-postgis-data-path-config.md"
+)
 
 OWN_IMAGE: Final = "fire-exposure:${FIRE_EXPOSURE_RELEASE}"
 DAGSTER_SERVICES: Final = ("code", "dagster-webserver", "dagster-daemon")
@@ -45,6 +48,11 @@ HOST_USER: Final = "${FIRE_EXPOSURE_UID}:${FIRE_EXPOSURE_GID}"
 DAGSTER_HOME: Final = "/opt/dagster/dagster_home"
 DATA_ROOT: Final = "/mnt/data/fire-exposure"
 SHA: Final = "0123456789abcdef0123456789abcdef01234567"
+PG_DATA: Final = "FIRE_EXPOSURE_PG_DATA"
+PG_DATA_TARGET: Final = "/var/lib/postgresql/data"
+# The untracked host env file on luminosity, relative to the login user's home.
+HOST_ENV: Final = ".config/fire-exposure/host.env"
+LOAD_HOST_ENV: Final = '. "$HOME/.config/fire-exposure/host.env"'
 # Retired variable; the name is assembled so a repo-wide grep for the old
 # tool stays empty.
 RETIRED_HEARTBEAT_VARIABLE: Final = "KU" + "MA_PUSH_URL"
@@ -55,6 +63,7 @@ DUMMY_ENV: Final = {
     "FIRE_EXPOSURE_UID": "1000",
     "FIRE_EXPOSURE_GID": "1000",
     "FIRE_EXPOSURE_BIND_ADDR": "127.0.0.1",
+    "FIRE_EXPOSURE_PG_DATA": "/srv/fire-exposure-dummy/pg",
     "POSTGRES_PASSWORD": "not-a-real-password",
     "FIRMS_MAP_KEY": "not-a-real-map-key",
     "DISCORD_WEBHOOK_URL": "https://discord.invalid/not-a-real-webhook",
@@ -144,6 +153,7 @@ def test_compose_publishes_only_the_webserver_on_the_bind_address() -> None:
         "FIRE_EXPOSURE_UID",
         "FIRE_EXPOSURE_GID",
         "FIRE_EXPOSURE_BIND_ADDR",
+        "FIRE_EXPOSURE_PG_DATA",
     ],
 )
 def test_compose_requires_non_secret_variable_to_be_set(variable: str) -> None:
@@ -170,12 +180,42 @@ def test_postgis_has_tuning_flags_init_script_and_no_port() -> None:
         "maintenance_work_mem=256MB",
     ):
         assert setting in command
-    volumes = postgis["volumes"]
-    assert f"{DATA_ROOT}/pg:/var/lib/postgresql/data" in volumes
     assert any(
-        volume.startswith("./postgis/init.sql:/docker-entrypoint-initdb.d/")
-        for volume in volumes
+        isinstance(volume, str)
+        and volume.startswith("./postgis/init.sql:/docker-entrypoint-initdb.d/")
+        for volume in postgis["volumes"]
     )
+
+
+def test_postgis_data_is_a_bind_mount_from_pg_data_that_is_never_created() -> None:
+    # Long syntax with create_host_path false: a missing directory fails the
+    # start instead of docker creating it and PostGIS initialising it empty.
+    data = [
+        volume
+        for volume in _services()["postgis"]["volumes"]
+        if isinstance(volume, dict) and volume.get("target") == PG_DATA_TARGET
+    ]
+    assert data == [
+        {
+            "type": "bind",
+            "source": "${" + PG_DATA + "}",
+            "target": PG_DATA_TARGET,
+            "bind": {"create_host_path": False},
+        }
+    ]
+
+
+def test_compose_pg_data_has_no_default_and_names_the_host_env_file() -> None:
+    text = COMPOSE.read_text(encoding="utf-8")
+    suffixes = re.findall(r"\$\{" + PG_DATA + r"([^}]*)\}", text)
+    assert suffixes
+    assert all(s == "" or s.startswith(":?") for s in suffixes), suffixes
+    [guard] = [s for s in suffixes if s]
+    assert "~/" + HOST_ENV in guard
+
+
+def test_compose_no_longer_hardcodes_the_old_pg_path() -> None:
+    assert f"{DATA_ROOT}/pg" not in COMPOSE.read_text(encoding="utf-8")
 
 
 def test_init_sql_creates_the_exposure_and_dagster_databases() -> None:
@@ -417,6 +457,17 @@ def test_compose_config_refuses_an_empty_bind_address() -> None:
     assert "FIRE_EXPOSURE_BIND_ADDR" in result.stderr
 
 
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_compose_config_refuses_a_missing_pg_data_path(value: str | None) -> None:
+    values = {key: v for key, v in DUMMY_ENV.items() if key != PG_DATA}
+    if value is not None:
+        values[PG_DATA] = value
+    result = _compose_config(values)
+    assert result.returncode != 0
+    assert PG_DATA in result.stderr
+    assert HOST_ENV in result.stderr
+
+
 # ------------------------------------------------------ compose call sites
 
 
@@ -499,6 +550,12 @@ def test_service_unit_loads_the_op_token_as_a_credential() -> None:
     ]
 
 
+def test_service_unit_loads_the_host_env_file_and_fails_without_it() -> None:
+    # No leading "-": systemd fails the start when the file is missing.
+    service = _unit(SERVICE_UNIT)["Service"]
+    assert service["EnvironmentFile"] == ["%h/" + HOST_ENV]
+
+
 def test_service_unit_alerts_through_the_template_on_failure() -> None:
     assert _unit(SERVICE_UNIT)["Unit"]["OnFailure"] == [
         "fire-exposure-alert@%n.service"
@@ -546,12 +603,42 @@ def _stub_bin(tmp_path: Path) -> tuple[Path, Path]:
     return bin_dir, calls
 
 
-def _ship(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _fake_remote_bin(tmp_path: Path) -> tuple[Path, Path]:
+    """Stubs for a run without --dry-run, where tmp_path plays luminosity.
+
+    git passes the cat-file and main checks. ssh records each call and runs
+    the host env check (a remote command naming host.env and not docker)
+    locally with /bin/sh in this test's HOME; every other remote command and
+    every other tool records the call and fails.
+    """
     bin_dir, calls = _stub_bin(tmp_path)
+    (bin_dir / "git").write_text(
+        f'#!/bin/sh\necho git "$@" >> "{calls}"\n'
+        'case "$1" in cat-file | merge-base) exit 0 ;; esac\nexit 1\n'
+    )
+    (bin_dir / "ssh").write_text(
+        f'#!/bin/sh\necho ssh "$@" >> "{calls}"\n'
+        'case "$2" in *docker*) exit 1 ;; *host.env*) exec /bin/sh -c "$2" ;; esac\n'
+        "exit 1\n"
+    )
+    return bin_dir, calls
+
+
+def _ship(
+    tmp_path: Path,
+    *args: str,
+    stubs: Callable[[Path], tuple[Path, Path]] = _stub_bin,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    bin_dir, calls = stubs(tmp_path)
     result = subprocess.run(
         [str(SHIP), *args],
         cwd=tmp_path,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path)},
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "HOME": str(tmp_path),
+            **(extra_env or {}),
+        },
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -643,6 +730,120 @@ def test_ship_dry_run_compose_calls_name_the_project_and_host_user(
         assert "FIRE_EXPOSURE_GID=" in line
 
 
+def test_ship_dry_run_checks_pg_data_before_anything_else(tmp_path: Path) -> None:
+    result, _ = _ship(tmp_path, "--dry-run", SHA)
+    lines = result.stdout.splitlines()
+    check = lines[0]
+    assert check.startswith("ssh luminosity ")
+    assert LOAD_HOST_ENV in check
+    assert 'test -d "$FIRE_EXPOSURE_PG_DATA"' in check
+    assert "docker" not in check
+    assert not any('test -d "$FIRE_EXPOSURE_PG_DATA"' in line for line in lines[1:])
+
+
+def test_ship_dry_run_every_compose_call_loads_the_host_env_file(
+    tmp_path: Path,
+) -> None:
+    result, _ = _ship(tmp_path, "--dry-run", SHA)
+    compose_lines = [
+        line for line in result.stdout.splitlines() if "docker compose" in line
+    ]
+    assert len(compose_lines) == 2
+    for line in compose_lines:
+        assert f"unset {PG_DATA} && set -a && {LOAD_HOST_ENV} && set +a" in line
+        assert line.index(LOAD_HOST_ENV) < line.index("op run")
+
+
+def _write_host_env(home: Path, text: str) -> None:
+    path = home / HOST_ENV
+    path.parent.mkdir(parents=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _calls(log: Path) -> list[str]:
+    return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def _assert_stopped_at_the_check(calls: list[str]) -> None:
+    # Only the two local git checks and the one remote check ran: nothing
+    # was archived, built, migrated, switched, checkpointed or restarted.
+    assert [call.split()[0:2] for call in calls] == [
+        ["git", "cat-file"],
+        ["git", "merge-base"],
+        ["ssh", "luminosity"],
+    ]
+    assert LOAD_HOST_ENV in calls[2]
+
+
+def test_ship_fails_before_anything_when_the_host_env_file_is_missing(
+    tmp_path: Path,
+) -> None:
+    result, log = _ship(tmp_path, SHA, stubs=_fake_remote_bin)
+    assert result.returncode == 1
+    assert f"{HOST_ENV} is missing" in result.stderr
+    assert PG_DATA in result.stderr
+    _assert_stopped_at_the_check(_calls(log))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# no value here\n", f"{PG_DATA}=\n"],
+    ids=["unset", "empty"],
+)
+def test_ship_fails_before_anything_when_pg_data_is_not_set(
+    tmp_path: Path, text: str
+) -> None:
+    _write_host_env(tmp_path, text)
+    result, log = _ship(tmp_path, SHA, stubs=_fake_remote_bin)
+    assert result.returncode == 1
+    assert f"{PG_DATA} is not set in" in result.stderr
+    _assert_stopped_at_the_check(_calls(log))
+
+
+def test_ship_reads_pg_data_only_from_the_host_env_file(tmp_path: Path) -> None:
+    # A value in the caller's environment must not stand in for the file.
+    (tmp_path / "pg").mkdir()
+    _write_host_env(tmp_path, "# no value here\n")
+    result, log = _ship(
+        tmp_path,
+        SHA,
+        stubs=_fake_remote_bin,
+        extra_env={PG_DATA: str(tmp_path / "pg")},
+    )
+    assert result.returncode == 1
+    assert f"{PG_DATA} is not set in" in result.stderr
+    _assert_stopped_at_the_check(_calls(log))
+
+
+@pytest.mark.parametrize("kind", ["absent", "file"])
+def test_ship_fails_before_anything_when_pg_data_is_not_a_directory(
+    tmp_path: Path, kind: str
+) -> None:
+    target = tmp_path / "pg"
+    if kind == "file":
+        target.write_text("", encoding="utf-8")
+    _write_host_env(tmp_path, f"{PG_DATA}={target}\n")
+    result, log = _ship(tmp_path, SHA, stubs=_fake_remote_bin)
+    assert result.returncode == 1
+    assert f"{PG_DATA}={target} is not an existing directory" in result.stderr
+    _assert_stopped_at_the_check(_calls(log))
+
+
+def test_ship_goes_past_the_check_when_pg_data_is_a_directory(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "pg").mkdir()
+    _write_host_env(tmp_path, f"{PG_DATA}={tmp_path / 'pg'}\n")
+    result, log = _ship(tmp_path, SHA, stubs=_fake_remote_bin)
+    calls = _calls(log)
+    # The check passed, so the next step ran; the stub ssh fails that step.
+    assert result.returncode == 1
+    assert "ship.sh:" not in result.stderr
+    assert len(calls) == 4
+    assert LOAD_HOST_ENV in calls[2]
+    assert calls[3].startswith("ssh luminosity test -d /mnt/data/fire-exposure ")
+
+
 @pytest.mark.parametrize(
     "args",
     [
@@ -722,7 +923,7 @@ def test_walkthrough_24a_says_the_webserver_binds_the_tailnet_address() -> None:
 
 
 def test_docs_name_no_ip_address() -> None:
-    for path in (DESIGN, WALKTHROUGH, WALKTHROUGH_56):
+    for path in (DESIGN, WALKTHROUGH, WALKTHROUGH_56, WALKTHROUGH_58):
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
@@ -741,3 +942,36 @@ def test_walkthrough_56_has_required_headings_in_order() -> None:
         "## How to check",
         "## Likely questions",
     ]
+
+
+def test_walkthrough_58_has_required_headings_in_order() -> None:
+    text = WALKTHROUGH_58.read_text(encoding="utf-8")
+    assert text.startswith("# 58 PostGIS data path from host config\n")
+    assert "\u2014" not in text
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## What changed",
+        "## Why",
+        "## How to check",
+        "## Likely questions",
+    ]
+
+
+def test_walkthrough_58_says_how_to_run_compose_by_hand_and_who_ships() -> None:
+    text = WALKTHROUGH_58.read_text(encoding="utf-8")
+    for needle in (
+        "~/.config/fire-exposure/host.env",
+        "FIRE_EXPOSURE_PG_DATA",
+        "set -a",
+        "op run --env-file .env.tpl -- docker compose -p fire-exposure"
+        " -f deploy/compose.yaml",
+        "st-2bfd",
+    ):
+        assert needle in text, needle
+
+
+def test_design_doc_says_the_pg_data_path_is_host_config() -> None:
+    text = DESIGN.read_text(encoding="utf-8")
+    assert "Volume at `/mnt/data/fire-exposure/pg`" not in text
+    assert "FIRE_EXPOSURE_PG_DATA" in text
+    assert "~/.config/fire-exposure/host.env" in text
