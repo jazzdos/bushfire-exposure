@@ -7,11 +7,15 @@ name: fire-exposure
 # compose call fail early when a non-secret value is missing or empty. An
 # empty FIRE_EXPOSURE_BIND_ADDR would otherwise publish port 3000 on every
 # address. Secrets are never guarded here: `config` would print them.
+# FIRE_EXPOSURE_PG_DATA, the PostGIS data directory, comes from the untracked
+# ~/.config/fire-exposure/host.env on luminosity and has no default: a lost
+# host file must stop the stack, not start PostGIS on another directory.
 x-required:
   release: ${FIRE_EXPOSURE_RELEASE:?FIRE_EXPOSURE_RELEASE must be the commit sha of the release}
   uid: ${FIRE_EXPOSURE_UID:?FIRE_EXPOSURE_UID must be the uid of the luminosity login user}
   gid: ${FIRE_EXPOSURE_GID:?FIRE_EXPOSURE_GID must be the gid of the luminosity login user}
   bind-addr: ${FIRE_EXPOSURE_BIND_ADDR:?FIRE_EXPOSURE_BIND_ADDR is empty; refusing to publish port 3000 on every address}
+  pg-data: ${FIRE_EXPOSURE_PG_DATA:?FIRE_EXPOSURE_PG_DATA must name the PostGIS data directory; set it in ~/.config/fire-exposure/host.env}
 
 x-logging: &logging
   driver: json-file
@@ -50,7 +54,13 @@ services:
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - /mnt/data/fire-exposure/pg:/var/lib/postgresql/data
+      # Long syntax with create_host_path false: a path that does not exist
+      # fails the start instead of initialising an empty cluster there.
+      - type: bind
+        source: ${FIRE_EXPOSURE_PG_DATA}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
       - ./postgis/init.sql:/docker-entrypoint-initdb.d/20-fire-exposure.sql:ro
     shm_size: 256m
     healthcheck:
