@@ -41,6 +41,9 @@ WALKTHROUGH_56: Final = ROOT / "docs" / "walkthroughs" / "56-tailnet-bind-docs.m
 WALKTHROUGH_58: Final = (
     ROOT / "docs" / "walkthroughs" / "58-postgis-data-path-config.md"
 )
+WALKTHROUGH_55: Final = ROOT / "docs" / "walkthroughs" / "55-postgis-data-on-ssd.md"
+OPS_LOG: Final = ROOT / "docs" / "ops-log.md"
+PG_MOVE_HEADING: Final = "## 2026-12-05 PostGIS data directory moved to the root SSD"
 
 OWN_IMAGE: Final = "fire-exposure:${FIRE_EXPOSURE_RELEASE}"
 DAGSTER_SERVICES: Final = ("code", "dagster-webserver", "dagster-daemon")
@@ -923,7 +926,7 @@ def test_walkthrough_24a_says_the_webserver_binds_the_tailnet_address() -> None:
 
 
 def test_docs_name_no_ip_address() -> None:
-    for path in (DESIGN, WALKTHROUGH, WALKTHROUGH_56, WALKTHROUGH_58):
+    for path in (DESIGN, WALKTHROUGH, WALKTHROUGH_55, WALKTHROUGH_56, WALKTHROUGH_58):
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
@@ -968,6 +971,65 @@ def test_walkthrough_58_says_how_to_run_compose_by_hand_and_who_ships() -> None:
         "st-2bfd",
     ):
         assert needle in text, needle
+
+
+def test_walkthrough_55_has_required_headings_in_order() -> None:
+    text = WALKTHROUGH_55.read_text(encoding="utf-8")
+    assert text.startswith("# 55 PostGIS data on the SSD\n")
+    assert "\u2014" not in text
+    headings = [line for line in text.splitlines() if line.startswith("## ")]
+    assert headings == [
+        "## What changed",
+        "## Why",
+        "## How to check",
+        "## Likely questions",
+    ]
+
+
+def test_walkthrough_55_names_the_host_value_and_the_rollback() -> None:
+    text = WALKTHROUGH_55.read_text(encoding="utf-8")
+    for needle in (
+        "~/.config/fire-exposure/host.env",
+        "FIRE_EXPOSURE_PG_DATA=/srv/fire-exposure/pg",
+        "FIRE_EXPOSURE_PG_DATA=/mnt/data/fire-exposure/pg",
+        "findmnt",
+        "pg_test_fsync",
+        "st-7b54",
+        "docs/ops-log.md",
+    ):
+        assert needle in text, needle
+
+
+def test_walkthrough_55_ssh_lines_quote_the_remote_tilde() -> None:
+    text = WALKTHROUGH_55.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.startswith("ssh luminosity "):
+            remote = line[len("ssh luminosity ") :]
+            assert remote[0] in "'\"", line
+
+
+def _ops_log_section(heading: str) -> str:
+    text = OPS_LOG.read_text(encoding="utf-8")
+    assert heading + "\n" in text, heading
+    rest = text.split(heading + "\n", 1)[1]
+    return re.split(r"^## ", rest, maxsplit=1, flags=re.MULTILINE)[0]
+
+
+def test_ops_log_records_the_pg_data_move_and_its_rollback() -> None:
+    section = _ops_log_section(PG_MOVE_HEADING)
+    for needle in (
+        "/srv/fire-exposure/pg",
+        "/mnt/data/fire-exposure/pg",
+        "database system is shut down",
+        "findmnt",
+        "pg_test_fsync",
+        "CHECKPOINT",
+        "Rollback",
+    ):
+        assert needle in section, needle
+    assert "\u2014" not in section
+    found = set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", section))
+    assert found <= {"127.0.0.1"}, found
 
 
 def test_design_doc_says_the_pg_data_path_is_host_config() -> None:

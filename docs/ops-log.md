@@ -685,3 +685,129 @@ Changes since c238c99 in shipped code: only `src/fire_exposure/sql/transforms/ex
   3. The new PostGIS log has no automatic recovery line and the new stop timeout reads 60: Met on both ships. Ship 1 read 60 on the new container, and ship 2 read 60 before and after.
   4. This entry exists with the readings, and walkthrough 52 records the result under How to check: Met.
   5. `uv run pytest -q` and the lint gate pass, and `scripts/scan-identity` adds no line: Met. Its output is byte-identical to the output before the doc edits (8 lines, all in `stories/` board files, none from this story's files).
+
+## 2026-12-05 PostGIS data directory moved to the root SSD
+
+Story st-2bfd moved the PostGIS data directory from `/mnt/data/fire-exposure/pg` (the USB disk measured in st-7b54) to `/srv/fire-exposure/pg` on the root SSD filesystem. It ran under Jarrod's approval of 2026-12-04 and his answers of 2026-12-05. The path is in the untracked `~/.config/fire-exposure/host.env` (st-1950). No PostgreSQL setting, tracked config or code changed. Times are UTC unless stated.
+
+### Ship of main with the host env file
+
+- **Host env file.** Written 05:58:11Z with `FIRE_EXPOSURE_PG_DATA=/mnt/data/fire-exposure/pg` (49 bytes, mode 644). It was absent before, and `/srv/fire-exposure` was absent.
+- **Preflight** (luminosity clock 05:57:52Z, inside the 04:30Z to 15:00Z ship window).
+  - Four containers up, PostGIS and code healthy. PostGIS `.Config.StopTimeout` 60, data mount `/mnt/data/fire-exposure/pg`.
+  - 0 Dagster runs in progress, rechecked at 05:58:17Z. Run counts 813 (FAILURE 7, SUCCESS 456, CANCELED 350). Code location `fire_exposure` LOADED. `daily_refresh` and `osm_monthly` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED, sensor `run_failure_alert` RUNNING. Next `daily_refresh` tick 2026-12-06T02:17Z.
+  - Next timer 13:00Z (logrotate), last backup 15:30Z the previous day. `deploy/ship.sh --dry-run` exited 0 with 9 commands, the first being the host env check.
+- **Ship.** Shipped `60e7819609e765b03bb158c07dcd76fd96feb963` (main, containing st-1950). Previous release `5a11dc5c0c167a1a85089a05c02653423cf15cff`. Clock at the start about 05:58:17Z, returned before 05:58:45Z, exit 0. The migrate step printed "no migrations to apply". CHECKPOINT ran once. The ship ran once and was not retried.
+- **Ship CHECKPOINT** (old disk). 05:58:29.497 to 05:58:31.149: wrote 26 buffers, write=0.187 s, sync=0.069 s, total=1.653 s.
+- **Old PostGIS log.**
+  - 05:58:34.914 "received fast shutdown request".
+  - 05:58:35.348 shutdown checkpoint starting, 05:58:35.601 complete (0 buffers, total=0.289 s).
+  - 05:58:35.696 "database system is shut down". No "terminated by signal".
+- **Docker events.** Kill signal 2 at 05:58:34, stop and die (exit 0) at 05:58:35, destroy at 05:58:37. No signal 9 and no exit 137.
+- **New PostGIS.** `.Config.StopTimeout` 60. The data mount source was still `/mnt/data/fire-exposure/pg`. No recovery line (automatic recovery, not properly shut down, redo starts, invalid record, database system was interrupted). "database system was shut down at 2026-12-05 05:58:35 UTC" at 05:58:38.976, ready to accept connections at 05:58:39.311.
+- **Downtime.** PostGIS from the kill at 05:58:34 to ready at 05:58:39.3, about 4.6 s. Stack from the ship restart to the code container healthy at 05:58:54, about 20 s.
+- **Post-ship checks** (05:59:04Z).
+  - PostGIS and code healthy, webserver and daemon up. `current` points at the shipped sha. The code, webserver and daemon images are for that sha, and `FIRE_EXPOSURE_GIT_SHA` in the code container matches.
+  - The unit has `EnvironmentFile=%h/.config/fire-exposure/host.env`. `fire-exposure.service` active, NRestarts 0.
+  - Dagster: 0 in progress, runs unchanged at 813, location LOADED, schedules and sensor identical to the preflight listing, including next ticks.
+
+### Move
+
+- **Preflight** (luminosity clock 06:00:02Z, inside the 04:30Z to 12:00Z move window).
+  - 0 Dagster runs in progress, rechecked at 06:00:32Z. No RUNNING schedule within 90 minutes: the next tick is `daily_refresh` at 2026-12-06T02:17Z.
+  - Timers: logrotate 13:00Z, backup 15:30Z, restore-test 2027-01-01. All more than 60 minutes away.
+  - host.env held the old path. `/srv` was 0:0 755. `/` is ext4 on the root logical volume with 247,873,970,176 bytes free. The old data directory was 999:1000 700.
+- **AC1 dump.**
+  - File `/mnt/data/fire-exposure/curated/pgdump/2026-12-05.dump`, 30,581,934 bytes, taken 2026-12-04T15:30:35Z. `backup.sh` names dumps by luminosity's local date (AEDT), so this is the 02:30 AEDT dump of 2026-12-05.
+  - `pg_restore --list` read it: exit 0, 75 lines, 10 TABLE DATA entries. The matching `2026-12-05.counts` file exists.
+- **AC1 row counts** (06:00Z, before the stop).
+
+  | Table | Rows |
+  |---|---|
+  | `ref.mesh_block` | 43322 |
+  | `mart.exposure_current` | 40138 |
+  | `mart.exposure_history` | 87171 |
+  | `ref.building` | 778828 |
+  | `core.hotspot` | 394419 |
+
+  The other tables: `core.hotspot_slice` 1146, `mart.exposure_computed` 386, `mart.exposure_daily` 40385, `mart.exposure_history_version` 754, `meta.fetch_log` 1374, `meta.run` 1745, `meta.schema_migrations` 12, `meta.verify` 0.
+- **Stop.**
+  - `systemctl --user stop fire-exposure.service` ran 06:00:37.6 to 06:00:40.5 (2.9 s), exit 0. All four containers Exited (0).
+  - Old PostGIS log: 06:00:39.804 "received fast shutdown request", 06:00:39.926 shutdown checkpoint starting, 06:00:40.331 complete (61 buffers), 06:00:40.352 "database system is shut down".
+  - Docker events: kill signal 2, stop, die with exit 0. No signal 9 and no exit 137.
+- **Directory.** One root container (no network, only `/srv` mounted, the pinned PostGIS image already on luminosity) ran `mkdir`, `chown` and `chmod` for the two directories, exit 0. This was done in place of human step H7 for this path, as on 2026-11-22. It read back `/srv/fire-exposure` 1000:1000 755 and `/srv/fire-exposure/pg` 999:1000 700, on the root filesystem.
+- **Copy.** One uid 999 container with `--network none` and the source mounted read-only. Start 06:00:56.7, end 06:01:26.7 (30.0 s), exit 0, no output. `sync -f /srv/fire-exposure` completed at 06:01:45.8.
+- **Manifests.** Both trees were read by uid 999 read-only containers between 06:01:46Z and 06:02:20Z, all exit 0 with empty stderr. Directory sizes are masked, because ext4 directory sizes reflect history.
+  - 2580 entries: 31 directories and 2549 files (787,409,578 bytes), no other types. `cmp` of the two manifests: identical.
+  - 2549 sha256 lines. `cmp` of the two sha256 lists: identical.
+  - The root entry is 999:1000 mode 700. One entry is 999:1000 and 2579 are 999:999.
+- **Switch and start.** host.env set to `FIRE_EXPOSURE_PG_DATA=/srv/fire-exposure/pg`. `systemctl --user start fire-exposure.service` issued 06:02:39.3, exit 0. PostGIS healthy by 06:02:52, code healthy by 06:03:02 (not at 06:02:57), webserver and daemon up at 06:03:02.
+- **AC2.**
+  - `findmnt -T /srv/fire-exposure/pg`: `/` on `/dev/mapper/ubuntu--vg-ubuntu--lv`, ext4, rw,relatime. `/mnt/data` is on `/dev/sdb1`.
+  - `lsblk -s`: the logical volume, `sda3` and `sda` all ROTA 0.
+  - PostGIS mount source `/srv/fire-exposure/pg=>/var/lib/postgresql/data`. `.Config.StopTimeout` 60.
+  - New log: "database system was shut down at 2026-12-05 06:00:40 UTC", inside the old shutdown (06:00:39.926 to 06:00:40.352). Ready to accept connections at 06:02:41.386. The recovery grep printed nothing.
+  - The old directory is still 999:1000 700 with mtime 06:00:40Z (the clean shutdown), and no fire-exposure container lists it as a mount source. The code container mounts its parent `/mnt/data/fire-exposure` for curated data and logs, as before the move.
+- **AC3.** Row counts before (06:00Z) and after (06:03Z):
+
+  | Table | Before | After |
+  |---|---|---|
+  | `core.hotspot` | 394419 | 394419 |
+  | `ref.building` | 778828 | 778828 |
+  | `ref.mesh_block` | 43322 | 43322 |
+  | `mart.exposure_current` | 40138 | 40138 |
+  | `mart.exposure_history` | 87171 | 87171 |
+
+  The ten-table lists are identical. The five-row list came back in a different order, so it was compared after sorting. PostGIS and code healthy, webserver and daemon up at 06:03:16Z. Dagster: 0 in progress, runs unchanged at 813, location LOADED, schedules and sensor identical to the preflight listing, including next ticks. NRestarts 0.
+- **Downtime.** From the start of the stop (06:00:37.6) to PostGIS ready (06:02:41.4): 123.8 s. To PostGIS healthy: about 134 s. To code healthy: between 140 s and 145 s.
+
+### fsync and CHECKPOINT on the new filesystem
+
+Run 06:04:36Z to 06:08:44Z with no Dagster run in progress (rechecked before each run), clock inside the 04:30Z to 15:00Z window. Method as st-7b54: a throwaway PostGIS container, `--network none`, `--pull never`, `--user 1000:1000`, `pg_test_fsync -s 5` with the test file in `/srv/fire-exposure/fsync-test`. `findmnt` for the test directory and for `/srv/fire-exposure/pg` both show the root logical volume, ext4. All three runs exited 0. Host IO pressure ("some") was about 20 percent throughout, from other services, so the system was not quiet.
+
+`pg_test_fsync`, microseconds per operation. The ratio is the st-7b54 data-volume median divided by the new median.
+
+| Test | Run 1 | Run 2 | Run 3 | New median | st-7b54 data volume | st-7b54 root control | Ratio |
+|---|---|---|---|---|---|---|---|
+| fdatasync, one 8 kB write | 422 | 423 | 415 | 422 | 133,474 | 411 | 316 |
+| fsync, one 8 kB write | 824 | 777 | 784 | 784 | 892,002 | 793 | 1,138 |
+| open_datasync, one 8 kB write | 437 | 429 | 409 | 429 | 50,729 | 398 | 118 |
+| fdatasync, two 8 kB writes | 447 | 460 | 449 | 449 | 1,067,351 | 443 | 2,377 |
+| fsync, two 8 kB writes | 827 | 869 | 845 | 845 | 2,912,361 | 851 | 3,447 |
+
+Every new median is within 8 percent of the st-7b54 root-volume control, as expected on the same root filesystem. Against the old data-volume medians, fsync latency is 118 to 3,447 times lower.
+
+CHECKPOINT, one reading each. The time depends on how many buffers were dirty.
+
+| Reading | Buffers | write | sync | total |
+|---|---|---|---|---|
+| New data directory, manual CHECKPOINT 2026-12-05 06:08:53Z (psql time 9.145 ms) | 24 | 0.003 s | 0.003 s | 0.009 s |
+| Ship CHECKPOINT on the old disk, 2026-12-05 05:58:29Z | 26 | 0.187 s | 0.069 s | 1.653 s |
+| Ship CHECKPOINT 2026-12-04 | not recorded | not recorded | not recorded | 1.337 s |
+| CHECKPOINT 2026-12-02 | 41 | 0.115 s | 0.185 s | 24.441 s |
+
+Buffer counts are similar (24 against 26 on the old disk the same morning), so fewer dirty buffers do not explain the drop from 1.653 s to 0.009 s. This is one reading, not a benchmark. No timed checkpoint fell in the window.
+
+Removal check: the test file and `/srv/fire-exposure/fsync-test` were removed at 06:08:49Z (exit 0), `/srv/fire-exposure` lists only `pg`, and no container from the test remains.
+
+### Rollback and removal of the old directory
+
+Rollback:
+
+1. Set `FIRE_EXPOSURE_PG_DATA=/mnt/data/fire-exposure/pg` in `~/.config/fire-exposure/host.env`.
+2. Run `systemctl --user restart fire-exposure.service`.
+
+Any write since the move is lost on rollback unless the data is first copied back: stop the stack cleanly, then run the same uid 999 copy in reverse. Never roll `current` back past st-1950.
+
+`/mnt/data/fire-exposure/pg` has been untouched since the clean stop at 06:00:40Z.
+
+Removal condition: one successful `daily_refresh` (next at 02:17Z) and one `pg_dump` (next at 15:30Z) from the new location. Then Jarrod approves, because removal needs uid 999 or root. Removal is not part of this story.
+
+### Acceptance criteria
+
+1. A `pg_dump` taken that day exists and `pg_restore --list` reads it, with row counts recorded: Met. The 2026-12-05 dump (30,581,934 bytes) read as 75 lines with exit 0, and the counts are above.
+2. `findmnt` shows the root SSD, the old log shows a clean shutdown and the new log has no recovery line: Met. `findmnt` and `lsblk` (ROTA 0), the shutdown at 06:00:40.352, and an empty recovery grep.
+3. Row counts match, containers are healthy and the code location loads: Met. All ten tables equal before and after, PostGIS and code healthy, `fire_exposure` LOADED, schedules and run counts unchanged.
+4. `pg_test_fsync` and CHECKPOINT are recorded and compared with st-7b54: Met. Three runs and one CHECKPOINT, in the tables above.
+5. This entry and walkthrough 55 exist: Met. `docs/walkthroughs/55-postgis-data-on-ssd.md` has the four H2 sections.
+6. `uv run pytest -q` and the lint gate pass, and `scripts/scan-identity` prints nothing: Met. `uv run pytest -q` 1202 passed and 1 skipped, ruff check, ruff format --check and mypy clean, and `scripts/scan-identity` printed nothing (exit 0).
