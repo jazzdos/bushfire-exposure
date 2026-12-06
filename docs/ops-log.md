@@ -811,3 +811,28 @@ Removal condition: one successful `daily_refresh` (next at 02:17Z) and one `pg_d
 4. `pg_test_fsync` and CHECKPOINT are recorded and compared with st-7b54: Met. Three runs and one CHECKPOINT, in the tables above.
 5. This entry and walkthrough 55 exist: Met. `docs/walkthroughs/55-postgis-data-on-ssd.md` has the four H2 sections.
 6. `uv run pytest -q` and the lint gate pass, and `scripts/scan-identity` prints nothing: Met. `uv run pytest -q` 1202 passed and 1 skipped, ruff check, ruff format --check and mypy clean, and `scripts/scan-identity` printed nothing (exit 0).
+
+## 2026-12-06 H4: S3 and CloudFront applied
+
+Human step H4 was applied on 2026-12-06 with the `fire-exposure-tf` AWS profile, in region ap-southeast-2. It created the private site bucket and the CloudFront distribution that serve the public page, and a private versioned backup bucket. Nothing is uploaded yet.
+
+- **Bootstrap apply.** `infra/bootstrap` ran first and created 4 resources, including the state bucket for `infra`. Its Terraform state is local and untracked, so the state file stays on the applying machine and is not in the repo.
+- **Main apply.** `infra` ran second and created 16 resources, with its state in the state bucket made by the bootstrap.
+- **Outputs.**
+  - `site_bucket`: `jazzdos-fire-exposure-site`
+  - `backup_bucket`: `jazzdos-fire-exposure-backup`
+  - `distribution_domain`: `dezbazxl8aqhc.cloudfront.net`
+  - `distribution_id`: `EOI8ASOXCUZUN`
+- **Keys.** Two IAM access keys were created by hand, one per uploader user. Their values are in the existing 1Password item `fire-exposure` in vault `luminosity`, never in the repo. `SITE_AWS_ACCESS_KEY_ID` and `SITE_AWS_SECRET_ACCESS_KEY` are the site uploader used by story st-bd54. `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY` are the backup uploader, used later by story st-6e43; they are not wired into `.env.tpl` or the compose file yet.
+- **Identity.** No AWS account id is recorded in this repo.
+
+### Checks after the apply
+
+- Each key authenticates as its own uploader user, and the site key can list the site bucket.
+- A direct S3 request for `index.html` returns 403, so the bucket is not public.
+- The CloudFront `index.html` returns 403 because the bucket is empty.
+- Plain http redirects to https with 301.
+
+### Next steps
+
+The site bucket stays empty until the first `site` run after this story merges and ships. That run, a 200 on the distribution `index.html` and the `status.json` date are a follow-up after the merge, because `deploy/ship.sh` ships only main. The standards inventory change is the patch `docs/handoffs/2026-12-standards-inventory-site.patch`, which Jarrod applies at merge.
