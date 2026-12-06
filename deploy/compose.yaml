@@ -88,6 +88,16 @@ services:
       DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL}
       FIRE_EXPOSURE_DATA_ROOT: /mnt/data/fire-exposure
       FIRE_EXPOSURE_LOG_ROOT: /logs
+      # The two SITE_AWS_ values are secrets from .env.tpl, the site uploader
+      # key. They deliberately lack the names the default AWS credential
+      # chain reads, so that chain never picks them up. The three
+      # FIRE_EXPOSURE_SITE_ literals are not secrets; the bucket name is
+      # already tracked in infra/variables.tf.
+      SITE_AWS_ACCESS_KEY_ID: ${SITE_AWS_ACCESS_KEY_ID}
+      SITE_AWS_SECRET_ACCESS_KEY: ${SITE_AWS_SECRET_ACCESS_KEY}
+      FIRE_EXPOSURE_SITE_BUCKET: jazzdos-fire-exposure-site
+      FIRE_EXPOSURE_SITE_DISTRIBUTION_ID: EOI8ASOXCUZUN
+      FIRE_EXPOSURE_SITE_REGION: ap-southeast-2
     volumes:
       - *dagster-home
       - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro

@@ -136,8 +136,8 @@ def test_heat_mask_job_selects_only_the_mask_asset() -> None:
     assert {k.to_user_string() for k in job.asset_layer.executable_asset_keys} == {
         "static_heat_source"
     }
-    assert len(definitions.ALL_ASSETS) == 6
-    assert len(definitions.defs.jobs or []) == 5
+    assert len(definitions.ALL_ASSETS) == 7
+    assert len(definitions.defs.jobs or []) == 6
 
 
 def _tick(schedule: dg.ScheduleDefinition, when: datetime) -> Any:
@@ -156,7 +156,9 @@ def test_daily_refresh_requests_five_previous_utc_dates() -> None:
     assert keys == [f"2026-11-{d}" for d in range(16, 21)]
     for request in requests:
         assert request.tags["dagster/partition"] == request.partition_key
-        assert all(tag.startswith("dagster/") for tag in request.tags)
+        extra = {tag for tag in request.tags if not tag.startswith("dagster/")}
+        assert extra == {"fire_exposure/tick_date"}
+        assert request.tags["fire_exposure/tick_date"] == "2026-11-21"
     run_keys = [r.run_key for r in requests]
     assert len(set(run_keys)) == 5
     assert all("2026-11-21" in k for k in run_keys)
@@ -383,6 +385,15 @@ def bare(db_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Orch:
     monkeypatch.setenv("FIRMS_MAP_KEY", key_marker)
     monkeypatch.setenv("FIRE_EXPOSURE_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setenv("FIRE_EXPOSURE_LOG_ROOT", str(tmp_path / "logs"))
+    # Resolving every resource (as the alert sensor does) needs the site env vars too.
+    for name, value in {
+        "FIRE_EXPOSURE_SITE_BUCKET": "unused-bucket",
+        "FIRE_EXPOSURE_SITE_DISTRIBUTION_ID": "UNUSED",
+        "FIRE_EXPOSURE_SITE_REGION": "ap-southeast-2",
+        "SITE_AWS_ACCESS_KEY_ID": "not-a-real-key-id",
+        "SITE_AWS_SECRET_ACCESS_KEY": "not-a-real-secret",
+    }.items():
+        monkeypatch.setenv(name, value)
     fake = FakeFirms(key_marker)
     return Orch(
         db_dsn,

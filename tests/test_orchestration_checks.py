@@ -184,7 +184,7 @@ def test_alert_urls_are_env_vars() -> None:
 
 def test_sensors_are_registered_and_stopped() -> None:
     sensors = {s.name: s for s in definitions.defs.sensors or []}
-    assert set(sensors) == {"run_failure_alert"}
+    assert set(sensors) == {"run_failure_alert", "site_after_daily"}
     for sensor in sensors.values():
         assert sensor.default_status == dg.DefaultSensorStatus.STOPPED
 

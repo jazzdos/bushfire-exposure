@@ -70,6 +70,18 @@ DUMMY_ENV: Final = {
     "POSTGRES_PASSWORD": "not-a-real-password",
     "FIRMS_MAP_KEY": "not-a-real-map-key",
     "DISCORD_WEBHOOK_URL": "https://discord.invalid/not-a-real-webhook",
+    "SITE_AWS_ACCESS_KEY_ID": "not-a-real-key-id",
+    "SITE_AWS_SECRET_ACCESS_KEY": "not-a-real-secret",
+}
+
+# The site-uploader key reaches the code service under these names only. The
+# default AWS credential chain reads AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
+# and AWS_PROFILE, so none of them may appear in compose or .env.tpl.
+SITE_SECRETS: Final = ("SITE_AWS_ACCESS_KEY_ID", "SITE_AWS_SECRET_ACCESS_KEY")
+SITE_LITERALS: Final = {
+    "FIRE_EXPOSURE_SITE_BUCKET": "jazzdos-fire-exposure-site",
+    "FIRE_EXPOSURE_SITE_DISTRIBUTION_ID": "EOI8ASOXCUZUN",
+    "FIRE_EXPOSURE_SITE_REGION": "ap-southeast-2",
 }
 
 
@@ -273,6 +285,44 @@ def test_code_service_mounts_data_and_logs_and_gets_the_secrets() -> None:
         assert environment[variable] == "${" + variable + "}"
 
 
+def test_code_service_gets_the_site_key_as_site_prefixed_secrets() -> None:
+    environment = _services()["code"]["environment"]
+    for variable in SITE_SECRETS:
+        assert environment[variable] == "${" + variable + "}"
+
+
+def test_code_service_gets_the_site_bucket_literals() -> None:
+    environment = _services()["code"]["environment"]
+    for variable, value in SITE_LITERALS.items():
+        assert environment[variable] == value
+
+
+@pytest.mark.parametrize("name", ["postgis", "dagster-webserver", "dagster-daemon"])
+def test_only_the_code_service_sees_the_site_key_and_bucket(name: str) -> None:
+    environment = _services()[name]["environment"]
+    for variable in environment:
+        assert "SITE_AWS" not in variable
+        assert "FIRE_EXPOSURE_SITE" not in variable
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_PROFILE",
+        "BACKUP_AWS",
+    ],
+)
+def test_no_default_chain_or_backup_aws_name_in_compose_or_env_tpl(
+    name: str,
+) -> None:
+    pattern = re.compile(r"(?<![A-Z0-9_])" + name)
+    for path in (COMPOSE, ENV_TPL):
+        assert not pattern.search(path.read_text(encoding="utf-8")), path.name
+
+
 @pytest.mark.parametrize("name", ["dagster-webserver", "dagster-daemon"])
 def test_webserver_and_daemon_load_the_workspace_file(name: str) -> None:
     service = _services()[name]
@@ -372,6 +422,8 @@ def test_env_tpl_names_each_secret_in_the_fire_exposure_item() -> None:
             "POSTGRES_PASSWORD",
             "DISCORD_WEBHOOK_URL",
             "FIRE_EXPOSURE_BIND_ADDR",
+            "SITE_AWS_ACCESS_KEY_ID",
+            "SITE_AWS_SECRET_ACCESS_KEY",
         )
     }
 
@@ -384,8 +436,8 @@ def test_compose_does_not_name_the_retired_heartbeat_variable() -> None:
     assert RETIRED_HEARTBEAT_VARIABLE not in COMPOSE.read_text(encoding="utf-8")
 
 
-def test_env_tpl_has_exactly_four_op_references() -> None:
-    assert ENV_TPL.read_text(encoding="utf-8").count("op://") == 4
+def test_env_tpl_has_exactly_six_op_references() -> None:
+    assert ENV_TPL.read_text(encoding="utf-8").count("op://") == 6
 
 
 # ------------------------------------------------- docker compose config

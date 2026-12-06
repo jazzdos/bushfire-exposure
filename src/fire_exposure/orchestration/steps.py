@@ -5,15 +5,28 @@ Every database statement stays in the library modules these call.
 
 import contextlib
 import logging
+import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 import dagster as dg
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
-from fire_exposure import budget, catchup, db, heat_mask, landing, runlog, verify
+from fire_exposure import (
+    budget,
+    catchup,
+    db,
+    heat_mask,
+    landing,
+    publish,
+    runlog,
+    s3,
+    verify,
+)
 from fire_exposure.cli import hotspots as cli_hotspots
 from fire_exposure.config import Paths
 from fire_exposure.exposure import DEFAULT_PROFILE, ExposureResult, compute_exposure
@@ -282,3 +295,37 @@ def verify_dea(
     """Verify FIRMS against DEA for the window ending on or before `run_date`."""
     with contextlib.closing(db.connect(dsn)) as conn:
         return verify.run_verify(conn, run_date, paths=paths, opener=opener)
+
+
+@dataclass(frozen=True)
+class SiteResult:
+    uploaded: int
+    unchanged: int
+    deleted: int
+    latest_date: date | None
+
+
+def publish_site(
+    dsn: str,
+    *,
+    bucket: str,
+    distribution_id: str,
+    store: s3.ObjectStore,
+    caller_reference: str,
+) -> SiteResult:
+    """Publish the site to a temporary directory, sync it to the bucket and invalidate.
+
+    The temporary directory is removed afterwards, whatever happens.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        site_dir = Path(tmp) / "site"
+        with db.connect(dsn) as conn:
+            published = publish.publish(conn, site_dir)
+        synced = s3.sync_tree(store, bucket, site_dir)
+    s3.invalidate(store, distribution_id, caller_reference=caller_reference)
+    return SiteResult(
+        len(synced.uploaded),
+        len(synced.unchanged),
+        len(synced.deleted),
+        published.latest_date,
+    )
