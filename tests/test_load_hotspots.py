@@ -16,7 +16,6 @@ from fire_exposure.db import connect, migrate
 from fire_exposure.load import hotspots
 from fire_exposure.load.hotspots import (
     DATE_LOCK_NAMESPACE,
-    DuplicateHotspotError,
     EmptySliceError,
     SliceDateError,
     SliceDowngradeError,
@@ -25,7 +24,7 @@ from fire_exposure.load.hotspots import (
     replace_slice,
     validate_slice,
 )
-from fire_exposure.sources.firms_parse import Hotspot, hotspot_id
+from fire_exposure.sources.firms_parse import Hotspot, hotspot_id, parse_hotspots
 
 DAY = date(2026, 1, 15)
 SENSOR = "VIIRS_SNPP"
@@ -191,9 +190,10 @@ def test_validate_slice_uses_the_utc_date() -> None:
     plus8 = timezone(timedelta(hours=8))
     row = make_row(1, hour=23, tz=plus8)
     assert row.acquired_at.date() == DAY + timedelta(days=1)
-    unique, collapsed = validate_slice(SENSOR, DAY, nrt_meta("a"), [row])
+    unique, collapsed, conflicts = validate_slice(SENSOR, DAY, nrt_meta("a"), [row])
     assert unique == (row,)
     assert collapsed == 0
+    assert conflicts == 0
 
 
 def test_validate_slice_rejects_other_utc_date() -> None:
@@ -205,24 +205,71 @@ def test_validate_slice_rejects_other_utc_date() -> None:
 
 def test_validate_slice_collapses_equal_duplicates() -> None:
     row = make_row(1)
-    assert validate_slice(SENSOR, DAY, nrt_meta("a"), [row, row]) == ((row,), 1)
+    assert validate_slice(SENSOR, DAY, nrt_meta("a"), [row, row]) == (
+        (row,),
+        1,
+        0,
+    )
 
 
-def test_validate_slice_rejects_conflicting_duplicates() -> None:
+def test_validate_slice_resolves_conflicting_duplicates_by_confidence_then_frp() -> (
+    None
+):
+    meta = nrt_meta("a")
+    low, high = make_row(1, frp=10.0), make_row(1, frp=11.0)
+    other = make_row(2)
+    # Higher frp wins when confidence ties, and sits at the first-seen position.
+    assert validate_slice(SENSOR, DAY, meta, [low, other, high]) == (
+        (high, other),
+        0,
+        1,
+    )
+    # Higher confidence_pct wins even with a lower frp.
+    sure = make_row(1, frp=1.0, confidence_pct=90.0)
+    assert validate_slice(SENSOR, DAY, meta, [high, sure]) == ((sure,), 0, 1)
+    # Equal confidence and frp keep the first seen.
+    first = make_row(1, bright_ti4=330.0)
+    second = make_row(1, bright_ti4=331.0)
+    assert validate_slice(SENSOR, DAY, meta, [first, second]) == ((first,), 0, 1)
+
+
+def test_validate_slice_conflict_resolution_is_order_independent() -> None:
+    meta = nrt_meta("a")
+    low, high = make_row(1, frp=10.0), make_row(1, frp=11.0)
+    assert validate_slice(SENSOR, DAY, meta, [low, high])[0] == (high,)
+    assert validate_slice(SENSOR, DAY, meta, [high, low])[0] == (high,)
+    sure = make_row(1, frp=1.0, confidence_pct=90.0)
+    assert validate_slice(SENSOR, DAY, meta, [sure, high])[0] == (sure,)
+    assert validate_slice(SENSOR, DAY, meta, [high, sure])[0] == (sure,)
+
+
+def test_validate_slice_logs_conflict_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="fire_exposure.load.hotspots")
     first, second = make_row(1, frp=10.0), make_row(1, frp=11.0)
-    with pytest.raises(DuplicateHotspotError) as info:
-        validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
-    assert first.hotspot_id in str(info.value)
-    assert "frp" in str(info.value)
+    validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(messages) == 1
+    assert first.hotspot_id in messages[0]
+    assert "frp" in messages[0]
 
 
-def test_validate_slice_names_bright_ti4_in_conflict() -> None:
+def test_validate_slice_names_bright_ti4_in_conflict(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING, logger="fire_exposure.load.hotspots")
     first, second = make_row(1, bright_ti4=330.0), make_row(1, bright_ti4=331.0)
-    with pytest.raises(DuplicateHotspotError) as info:
-        validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second])
-    assert first.hotspot_id in str(info.value)
-    assert "bright_ti4" in str(info.value)
-    assert "frp" not in str(info.value)
+    assert validate_slice(SENSOR, DAY, nrt_meta("a"), [first, second]) == (
+        (first,),
+        0,
+        1,
+    )
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(messages) == 1
+    assert first.hotspot_id in messages[0]
+    assert "bright_ti4" in messages[0]
+    assert "frp" not in messages[0]
 
 
 def test_date_lock_key() -> None:
@@ -390,12 +437,63 @@ def test_duplicates(
     ]
 
     d = DAY + timedelta(days=1)
+    caplog.clear()
+    caplog.set_level(logging.WARNING, logger="fire_exposure.load.hotspots")
     clash = [make_row(5, day=d), make_row(5, day=d, frp=99.0)]
-    with pytest.raises(DuplicateHotspotError) as info:
-        replace_slice(conn, SENSOR, d, nrt_meta("b"), clash)
-    assert "frp" in str(info.value)
-    assert clash[0].hotspot_id in str(info.value)
-    assert [r for r in slice_rows(conn) if r[1] == d] == []
+    clashed = replace_slice(conn, SENSOR, d, nrt_meta("b"), clash)
+    assert (clashed.row_count, clashed.conflicts_resolved) == (1, 1)
+    assert clashed.duplicates_collapsed == 0
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "frp" in warnings[0]
+    assert clash[0].hotspot_id in warnings[0]
+    loaded = conn.execute(
+        "SELECT frp FROM core.hotspot WHERE sensor = %s AND utc_date = %s", (SENSOR, d)
+    ).fetchall()
+    assert loaded == [(99.0,)]
+
+
+NOAA20_HEADER = (
+    "latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,"
+    "instrument,confidence,version,bright_ti5,frp,daynight"
+)
+
+
+@pytest.mark.db
+def test_real_noaa20_conflicting_pairs_load(conn: psycopg.Connection[Any]) -> None:
+    """Two genuinely separate detections share an id; one row of each pair loads."""
+    text = "\n".join(
+        [
+            NOAA20_HEADER,
+            "-19.5337,123.60883,343.33,0.35,0.57,2026-12-04,1628,N20,VIIRS,n,2.0NRT,266.53,5.38,N",
+            "-19.5337,123.60883,345.04,0.35,0.57,2026-12-04,1628,N20,VIIRS,n,2.0NRT,268.81,4.43,N",
+            "-19.52851,123.61006,346.7,0.35,0.57,2026-12-04,1628,N20,VIIRS,n,2.0NRT,273.06,10.42,N",
+            "-19.52851,123.61006,349.99,0.35,0.57,2026-12-04,1628,N20,VIIRS,n,2.0NRT,274.28,11.2,N",
+            "-31.9,116.2,340.1,0.39,0.36,2026-12-04,0210,N20,VIIRS,n,2.0NRT,290.2,7.5,D",
+        ]
+    )
+    day = date(2026, 12, 4)
+    rows = parse_hotspots("VIIRS_NOAA20_NRT", text)
+    assert len(rows) == 5
+    meta = SliceMeta(
+        product="NRT",
+        source="VIIRS_NOAA20_NRT",
+        version="2.0NRT",
+        sha256=_digest("noaa20-2026-12-04"),
+        run_id="run-noaa20",
+    )
+    result = replace_slice(conn, "VIIRS_NOAA20", day, meta, rows)
+    assert result.row_count == 3
+    assert result.conflicts_resolved == 2
+    assert count(conn) == 3
+    frps = {
+        r[0]
+        for r in conn.execute(
+            "SELECT frp FROM core.hotspot WHERE sensor = 'VIIRS_NOAA20'"
+        )
+    }
+    assert {5.38, 11.2} <= frps
+    assert not {4.43, 10.42} & frps
 
 
 @pytest.mark.db

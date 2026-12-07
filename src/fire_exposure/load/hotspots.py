@@ -9,8 +9,12 @@ Re-run rules:
    SP reprocessing can remove every NRT detection of a day.
 4. Every row must fall on the slice's UTC date; one that does not refuses the
    whole body.
-5. Identical duplicate rows are collapsed; same-id rows with differing values
-   refuse the body.
+5. Identical duplicate rows are collapsed. Same-id rows with differing values
+   are separate FIRMS detections that share a hotspot_id (same location to 5
+   dp, same minute, same instrument and satellite). The row with the higher
+   `confidence_pct` is kept, ties go to the higher `frp`, and any remaining tie
+   keeps the first seen. The kept row takes the first-seen position. Each
+   discarded row is counted in `conflicts_resolved` and logged at WARNING.
 6. The delete, the copy and the slice upsert share one transaction, so a crash
    mid-load leaves the previous rows. A per-date advisory lock serialises
    loaders touching the same UTC date, across sensors.
@@ -56,10 +60,6 @@ class SliceDateError(HotspotLoadError):
     """A row's UTC date differs from the slice date, or its time is naive."""
 
 
-class DuplicateHotspotError(HotspotLoadError):
-    """The same hotspot_id appears twice with differing values."""
-
-
 @dataclass(frozen=True, slots=True)
 class SliceMeta:
     """Provenance of one body: its product, source, version, checksum and run."""
@@ -78,6 +78,7 @@ class SliceLoadResult:
     action: Literal["created", "replaced", "unchanged"]
     row_count: int
     duplicates_collapsed: int
+    conflicts_resolved: int = 0
 
 
 def date_lock_key(utc_date: date) -> tuple[int, int]:
@@ -90,11 +91,12 @@ def validate_slice(
     utc_date: date,
     body_meta: SliceMeta,
     rows: Sequence[Hotspot],
-) -> tuple[tuple[Hotspot, ...], int]:
+) -> tuple[tuple[Hotspot, ...], int, int]:
     """Check a body without touching the database.
 
-    Returns the unique rows in first-seen order and the number of identical
-    duplicates collapsed.
+    Returns the unique rows in first-seen order, the number of identical
+    duplicates collapsed, and the number of conflicting same-id rows discarded
+    (rule 5: higher confidence_pct wins, then higher frp, then first seen).
     """
     if isinstance(utc_date, datetime) or not isinstance(utc_date, date):
         raise TypeError(f"utc_date must be a date, got {type(utc_date).__name__}")
@@ -113,6 +115,7 @@ def validate_slice(
 
     kept: dict[str, Hotspot] = {}
     collapsed = 0
+    conflicts_resolved = 0
     for row in rows:
         at = row.acquired_at
         if at.tzinfo is None or at.utcoffset() is None:
@@ -134,10 +137,14 @@ def validate_slice(
                 for f in dataclasses.fields(Hotspot)
                 if getattr(first, f.name) != getattr(row, f.name)
             )
-            raise DuplicateHotspotError(
-                f"hotspot_id {row.hotspot_id} appears twice with different "
-                f"values in: {differing}"
+            conflicts_resolved += 1
+            logger.warning(
+                "hotspot_id %s appears twice with different values in: %s",
+                row.hotspot_id,
+                differing,
             )
+            if (row.confidence_pct, row.frp) > (first.confidence_pct, first.frp):
+                kept[row.hotspot_id] = row
     if collapsed:
         logger.info(
             "collapsed %d identical duplicate rows for %s %s",
@@ -145,7 +152,7 @@ def validate_slice(
             sensor,
             utc_date.isoformat(),
         )
-    return tuple(kept.values()), collapsed
+    return tuple(kept.values()), collapsed, conflicts_resolved
 
 
 def copy_rows(
@@ -240,6 +247,7 @@ def _replace_in_transaction(
     body_meta: SliceMeta,
     unique: Sequence[Hotspot],
     collapsed: int,
+    conflicts_resolved: int,
     allow_empty: bool,
 ) -> SliceLoadResult:
     """Delete, copy and upsert one slice in a single transaction."""
@@ -258,7 +266,9 @@ def _replace_in_transaction(
                     f"{sensor} {utc_date.isoformat()}"
                 )
             if old_sha == body_meta.sha256 and old_product == body_meta.product:
-                return SliceLoadResult("unchanged", old_count, collapsed)
+                return SliceLoadResult(
+                    "unchanged", old_count, collapsed, conflicts_resolved
+                )
             sp_over_nrt = body_meta.product == "SP" and old_product == "NRT"
             if not unique and old_count > 0 and not allow_empty and not sp_over_nrt:
                 raise EmptySliceError(
@@ -296,7 +306,10 @@ def _replace_in_transaction(
             ),
         )
     return SliceLoadResult(
-        "replaced" if existing is not None else "created", len(unique), collapsed
+        "replaced" if existing is not None else "created",
+        len(unique),
+        collapsed,
+        conflicts_resolved,
     )
 
 
@@ -323,10 +336,19 @@ def replace_slice(
         raise RuntimeError(
             "replace_slice() needs a connection that is not in a transaction"
         )
-    unique, collapsed = validate_slice(sensor, utc_date, body_meta, rows)
+    unique, collapsed, conflicts_resolved = validate_slice(
+        sensor, utc_date, body_meta, rows
+    )
 
     result = _replace_in_transaction(
-        conn, sensor, utc_date, body_meta, unique, collapsed, allow_empty
+        conn,
+        sensor,
+        utc_date,
+        body_meta,
+        unique,
+        collapsed,
+        conflicts_resolved,
+        allow_empty,
     )
     analyze_hotspots(conn)
     return result
