@@ -1074,3 +1074,53 @@ def test_cli_unreachable_database_hides_the_password(tmp_path: Path) -> None:
     assert "s3cretpw" not in result.output
     assert dsn not in result.output
     assert not out.exists()
+
+
+EMERGENCY_LINK = '<a href="https://www.emergency.wa.gov.au/">Emergency WA</a>'
+EMERGENCY_NOTICE_RE = re.compile(
+    r'<p class="emergency" id="emergency-wa-notice">.*?</p>', re.S
+)
+
+
+def assert_emergency_notice(page: str, *, before: tuple[str, ...]) -> None:
+    assert page.count(EMERGENCY_LINK) == 1
+    assert 'id="emergency-wa-notice"' in page
+    found = EMERGENCY_NOTICE_RE.search(page)
+    assert found is not None
+    assert "muted" not in found.group(0)
+    text = visible_text(page)
+    for phrase in (
+        "satellite hotspots",
+        "about a day old",
+        "not fire warnings",
+        "current incidents and warnings",
+    ):
+        assert phrase in text
+    for marker in before:
+        assert page.index('id="emergency-wa-notice"') < page.index(marker)
+
+
+def test_index_page_emergency_wa_notice() -> None:
+    pages = [
+        index_html(make_snapshot(latest_date=DAY, hotspots=[hotspot_row()])),
+        index_html(make_snapshot()),
+    ]
+    for page in pages:
+        assert_emergency_notice(page, before=('id="controls"', 'id="mapwrap"'))
+
+
+def test_status_page_emergency_wa_notice() -> None:
+    pages = [
+        status_html(make_snapshot()),
+        status_html(make_snapshot(latest_date=DAY)),
+    ]
+    for page in pages:
+        assert_emergency_notice(page, before=("<h2>Last daily run</h2>",))
+
+
+def test_emergency_notice_same_on_both_pages() -> None:
+    index = EMERGENCY_NOTICE_RE.search(index_html(make_snapshot()))
+    status = EMERGENCY_NOTICE_RE.search(status_html(make_snapshot()))
+    assert index is not None
+    assert status is not None
+    assert index.group(0) == status.group(0)
