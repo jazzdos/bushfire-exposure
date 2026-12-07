@@ -873,3 +873,82 @@ Story st-168e was split from st-bd54 on 2026-12-06 with Jarrod's approval. st-bd
 3. The `site_after_daily` sensor is running and, after the next `daily_refresh` tick finishes, has requested exactly one `site` run with run key `site:<tick date>`: Met. Status RUNNING, and exactly one run with run key `site:2026-12-07` (run `857d644b-e070-4cd7-b585-cbc7cc993f71`, SUCCESS), with `status.json` then showing the 2026-12-06 data.
 4. A dated `docs/ops-log.md` entry records the ship, the site run, both curl results and the sensor state, with no em dash, IP or 12-digit number: Met. This entry, checked by `tests/test_site_live_records.py`.
 5. `docs/walkthroughs/59-site-live.md` exists with the four walkthrough headings in order: Met.
+
+## 2026-12-07 Old PostGIS data directory removed from the USB disk
+
+Story st-470e removed `/mnt/data/fire-exposure/pg`, the copy that st-2bfd left for rollback when it moved the PostGIS data directory to `/srv/fire-exposure/pg` on 2026-12-05. The removal condition in the 2026-12-05 entry was met: daily_refresh runs and nightly `pg_dump` dumps from the new location succeeded, and Jarrod approved the removal on 2026-12-07. No root and no root container were used. Nothing was shipped, restarted or stopped, and host.env, compose, the units and the timers did not change. Times are UTC by the luminosity clock.
+
+### Preflight
+
+- **Clock.** 07:45:19Z at the start, inside the 04:30Z to 15:00Z window. The read-only checks ran 07:45:27Z to 07:45:31Z, the Dagster listing at 07:45:31Z.
+- **Dagster** (07:45:31Z).
+  - 0 runs in progress. Run counts 825 (SUCCESS 466, FAILURE 9, CANCELED 350).
+  - Code location `fire_exposure` LOADED.
+  - Schedules: `daily_refresh` and `osm_monthly` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED. Sensors: `run_failure_alert` and `site_after_daily` RUNNING.
+- **Configuration.** One host.env line names `/srv/fire-exposure/pg`. The PostGIS data mount source is `/srv/fire-exposure/pg`. PostGIS stop timeout 60.
+- **Health.** PostGIS and code healthy. Code, PostGIS, webserver and daemon up 25 hours. `fire-exposure.service` active, NRestarts 0.
+- **Containers.** 29 containers checked, running and stopped. 0 list `/mnt/data/fire-exposure/pg` or a path under it as a mount source, and 0 volumes name it. The code container mounts the parent `/mnt/data/fire-exposure`, as before.
+- **daily_refresh runs.** Eight SUCCESS runs started after 2026-12-05 06:03Z, all from the new location.
+
+  | Partition | Start | End |
+  |---|---|---|
+  | 2026-12-01 | 2026-12-06T02:17:06Z | 2026-12-06T02:18:33Z |
+  | 2026-12-02 | 2026-12-06T02:17:10Z | 2026-12-06T02:18:46Z |
+  | 2026-12-03 | 2026-12-06T02:18:46Z | 2026-12-06T02:19:44Z |
+  | 2026-12-05 | 2026-12-06T02:19:29Z | 2026-12-06T02:20:29Z |
+  | 2026-12-02 | 2026-12-07T02:17:09Z | 2026-12-07T02:18:51Z |
+  | 2026-12-03 | 2026-12-07T02:17:12Z | 2026-12-07T02:18:56Z |
+  | 2026-12-05 | 2026-12-07T02:19:01Z | 2026-12-07T02:20:05Z |
+  | 2026-12-06 | 2026-12-07T02:19:37Z | 2026-12-07T02:20:49Z |
+
+- **Dumps after the move.** 16 dumps are present (2026-11-22 to 2026-12-07). Two were written after 06:03Z on 2026-12-05. `backup.sh` names dumps by luminosity's local date.
+
+  | Dump | Bytes | Written (UTC) |
+  |---|---|---|
+  | 2026-12-06.dump | 30,586,706 | 2026-12-05 15:30:27Z |
+  | 2026-12-07.dump | 30,859,774 | 2026-12-06 15:30:37Z |
+
+  `pg_restore --list` on the newest (2026-12-07.dump): exit 0, 75 lines, 10 TABLE DATA entries.
+- **Old directory.**
+  - Owner 999:1000, mode 700, mtime 2026-12-05 06:00:40Z, on `/dev/sdb1` (ext4). The new directory is on the root logical volume (ext4).
+  - A uid 999 read-only reader (exit 0) counted 31 directories, 2,549 files, 0 other types, and 787,409,578 bytes.
+  - 0 entries have an mtime after 2026-12-05 06:00:41Z. The newest mtime is 2026-12-05 06:00:40Z, the clean shutdown of st-2bfd.
+  - The counts match the st-2bfd manifest of 2549 files and 31 directories, and its 787,409,578 bytes.
+- **Parent `/mnt/data/fire-exposure`.** Owner 1000:1000, mode 755. Names: curated, dagster, interim, pg, raw.
+- **Free space.** `/mnt/data` had 2,146,017,521,664 bytes free.
+
+### Removal
+
+- **Checks before the delete.** The script aborts unless each holds: the path is exactly `/mnt/data/fire-exposure/pg`, it is a plain directory and not a link, it is 999:1000 mode 700, its inode differs from `/srv/fire-exposure/pg`, host.env names `/srv/fire-exposure/pg`, the PostGIS mount source is `/srv/fire-exposure/pg`, and 0 containers mount the old path. All held.
+- **Dry run.** Clock 07:45:36Z, no abort, parent 1000:1000 mode 755, 0 runs in progress at 07:45:38Z. It printed the two commands it would run, both naming only `/mnt/data/fire-exposure/pg`.
+- **Recheck.** 0 Dagster runs in progress at 07:45:42.945Z, immediately before the delete.
+- **Delete.** One uid 999 container with `--network none`, `--pull never`, `--read-only` and `--cap-drop ALL`, using the pinned PostGIS image already on luminosity and with only `/mnt/data/fire-exposure/pg` mounted, ran `find /old -mindepth 1 -delete`. Start 07:45:42.949Z, end 07:45:47.454Z (about 4.5 s), exit 0, no output.
+- **rmdir.** The ssh user ran `rmdir /mnt/data/fire-exposure/pg` at 07:45:47.459Z, exit 0. The path no longer exists.
+- **Parent afterwards.** Names: curated, dagster, interim, raw.
+- **Free space.** `/mnt/data` free before 2,146,017,521,664 bytes, after 2,146,805,428,224 bytes, a difference of 787,906,560 bytes. That is 496,982 bytes above the 787,409,578 bytes of file content, which fits directory blocks and block rounding. Free space was read once before and once after, so this is not an exact accounting.
+
+### After removal
+
+- **Clock.** 07:45:51Z for the host checks, 07:45:53Z for the Dagster listing.
+- **Health.** PostGIS and code healthy. Code, PostGIS, webserver and daemon still up 25 hours, so none restarted. NRestarts 0, unchanged. `fire-exposure.service` active.
+- **Configuration.** The PostGIS data mount source is still `/srv/fire-exposure/pg`. One host.env line names `/srv/fire-exposure/pg`, unchanged.
+- **Dagster.** Code location `fire_exposure` LOADED, 0 runs in progress. Run counts, the eight daily_refresh runs, schedule states and sensor states are identical to the preflight listing: a diff of the two listings without the clock line is empty. No run started between the checks.
+- **Containers.** 29 containers checked, 0 mount the old path.
+- **Free space.** `/mnt/data` 2,146,805,428,224 bytes free.
+
+### Rollback and recovery
+
+The rollback in the 2026-12-05 entry (set host.env back to `/mnt/data/fire-exposure/pg` and restart) no longer applies, because that directory no longer exists. That entry stays unchanged as history.
+
+- Recovery is now from the nightly `pg_dump` in `/mnt/data/fire-exposure/curated/pgdump`. It covers the meta, core and mart schemas of the `exposure` database.
+- `ref` is rebuilt from the OSM and ABS extracts. The `dagster` database, which holds run history, is not in the dump.
+- A host.env that names the removed path would fail the start rather than start an empty cluster, because the compose bind has `create_host_path: false` and `deploy/ship.sh` checks that the data path is a directory.
+
+### Acceptance criteria
+
+1. Preflight readings: clock 07:45:19Z inside the window, 0 runs in progress (rechecked at 07:45:42.945Z), host.env and the mount source both `/srv/fire-exposure/pg`, 0 of 29 containers mounting the old path, eight daily_refresh SUCCESS runs after 06:03Z, `pg_restore --list` exit 0 on 2026-12-07.dump, 0 entries with an mtime after 2026-12-05 06:00:41Z, and 2,549 files and 787,409,578 bytes: Met.
+2. Removed without root through the uid 999 container and `rmdir`, and the path no longer exists. Free space 2,146,017,521,664 bytes before and 2,146,805,428,224 bytes after: Met.
+3. After removal PostGIS and code are healthy, the mount source is unchanged, the code location is LOADED, 0 runs are in progress, and run counts and schedule and sensor states are unchanged: Met.
+4. This entry exists with the readings and the rollback statement, and no earlier section was edited: Met.
+5. `docs/walkthroughs/61-old-pg-dir-removed.md` has the four H2 sections, and `tests/test_old_pg_dir_records.py` pins the heading and the headings: Met.
+6. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1316 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
