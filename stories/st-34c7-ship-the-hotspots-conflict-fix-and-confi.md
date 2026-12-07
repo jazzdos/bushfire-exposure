@@ -32,3 +32,39 @@ Story st-5b19 changes `validate_slice` in `src/fire_exposure/load/hotspots.py` s
 - Never print or save secrets or any container environment (MAP_KEY, DSN, POSTGRES_PASSWORD, AWS keys). Tracked files never hold an IP, a home path, an email, an ssh username or a 12-digit number. No em dashes in prose.
 - Gates: `uv run pytest -q` and `uv run ruff check && uv run ruff format --check && uv run mypy`. Colima and the test database are running on lux.
 - Board files under `stories/` are CLI-only. Agents do not commit; the orchestrator commits.
+
+## Implementation Plan
+
+## Plan for st-34c7 (ship st-5b19's hotspots conflict fix, confirm 2026-12-04 loads)
+
+### Verified facts (planner, 2026-12-07 13:33Z luminosity clock, read-only)
+- Worktree `.worktrees/st-34c7` HEAD = main = `b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3`; it contains st-5b19 (`conflicts_resolved` in `src/fire_exposure/load/hotspots.py` and `src/fire_exposure/cli/hotspots.py`) and st-550e (`emergency_notice_html()` with `id="emergency-wa-notice"` in `src/fire_exposure/publish/render.py`).
+- Luminosity `current` = releases/6d070698ae23648d11606a09768134a4bd296800. Dagster at 13:33Z: 0 runs in progress, location `fire_exposure` LOADED, `daily_refresh` and `osm_monthly` RUNNING (next daily tick 2026-12-08T02:17Z), `sp_catchup` and `verify_dea_weekly` STOPPED, sensors `run_failure_alert` and `site_after_daily` RUNNING. Nearest fire-exposure systemd timer is the backup at 15:30Z (02:30 AEDT). So segment A can run today if started by 14:30Z; otherwise 2026-12-08 after 04:30Z.
+- `deploy/ship.sh [--dry-run] <sha>` runs locally, `git archive` to luminosity, builds, migrates, switches `current`, restarts `fire-exposure.service`. It requires the sha to be an ancestor of local `main`.
+- Read-only helpers already built and tested in `/private/tmp/claude-501/s/467597011005/scratchpad/st-34c7/`: `gq.sh '<graphql>'` (GraphQL through the webserver container, prints JSON then a few container-status lines), `db.sh < sql` (read-only psql in the postgis container via the host's backup helper `pg`, `-At -F '|'`), `q1.gql` (in-progress runs, location, schedules with next tick, sensors), `q2.gql` (runs by tick tag), `q3.gql` (event log with materialization metadata). Precedent readings: `/private/tmp/claude-501/s/467597011005/scratchpad/st-168e/segment-a-readings.md` and `segment-b-readings.md`.
+- Record precedent: `tests/test_site_live_records.py` (ops-log heading, needles, identity-safe checks, walkthrough headings), `tests/test_hotspots_partition_failure_records.py`, `docs/ops-log.md` sections `## 2026-12-06 Site publisher shipped and live site confirmed` and `## 2026-12-07 Daily hotspots failure for partition 2026-12-04` (last section of the file today), `docs/walkthroughs/59-site-live.md`, `62-hotspots-partition-failure.md`. Latest walkthrough is 62, so this story's is 63.
+- Data readings: `core.hotspot_slice` has no 2026-12-04 rows; `mart.exposure_daily` has none for 2026-12-04 (rows exist for 12-03, 12-05, 12-06). `meta.run.counts->'loaded'->'<sensor>'->>'conflicts_resolved'` and the Dagster `hotspots` materialization metadata `loaded` carry the count. Sensor names are `VIIRS_NOAA20`, `VIIRS_NOAA21`, `MODIS`.
+
+### Timing (the orchestrator launches each batch separately; agents never wait for hours)
+- Batch 0 (task A, ship): run today only if the luminosity clock is before 14:30Z with all guards; else 2026-12-08 after 04:30Z. One-shot ship, never retried.
+- Batch 1 (task B, readings, read-only): confirming tick T is 2026-12-08 if the ship was on 2026-12-07, otherwise 2026-12-09 (the 12-08 tick runs old code and fails 12-04 again, expected). Run after 04:30Z on T, after the five daily runs and the sensor's site run have finished. If shipped today and 2026-12-04 still fails on T=12-08, B records and says RETRY_AFTER_2026-12-09 (the 12-09 tick still covers 12-04); if it fails on the 12-09 tick the story returns needsHumanInput.
+- Batch 2 (task C, records): red test, ops-log section, walkthrough 63, gates. Runs only after B reports OK.
+
+### Steps
+1. (A) Preflight read-only on luminosity and locally, `deploy/ship.sh --dry-run b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3` exit 0, then one backgrounded `deploy/ship.sh <sha>`; post-ship health and unchanged schedules and sensors. Output: `segment-a-readings.md` in the scratch dir. No repo edits.
+2. (B) Read-only: tick T runs (five `daily_refresh` partition runs plus the sensor's `site:T` run), the 2026-12-04 run SUCCESS, `core.hotspot_slice` three sensors for 2026-12-04, `mart.exposure_daily` and `mart.exposure_computed` rows for 2026-12-04, conflicts resolved from `meta.run` counts and Dagster metadata (expected 2 for VIIRS_NOAA20), WARNING lines if captured, live `index.html` contains `emergency-wa-notice` and the Emergency WA link, direct S3 still 403, 0 runs in progress. Output: `segment-b-readings.md`.
+3. (C) New `tests/test_hotspots_fix_shipped_records.py` (modelled on `tests/test_site_live_records.py`): pins the ops-log heading once, after the 2026-12-07 hotspots failure section; parametrized needles (shipped sha, `deploy/ship.sh`, `--dry-run`, `conflicts_resolved`, `core.hotspot_slice`, `mart.exposure_daily`, `VIIRS_NOAA20`, `emergency-wa-notice`, `www.emergency.wa.gov.au`, `site_after_daily`, the 2026-12-04 run id, `### Acceptance criteria`); identity-safety (no em dash, no 12-digit number, no IP other than 127.0.0.1, no `/Users/`, `/home/`, `@`, AWS key, secret assignments); walkthrough 63 title `# 63 Hotspots fix shipped` and the four H2 headings in order, plus needles `docs/ops-log.md`, `62-hotspots-partition-failure.md`, `conflicts_resolved`, `deploy/ship.sh`. Run it first and see it fail (missing section, missing file). Then append the ops-log section `## 2026-12-08 Hotspots conflict fix shipped and 2026-12-04 loaded` (date of the confirming tick) at the end of `docs/ops-log.md` and create `docs/walkthroughs/63-hotspots-fix-shipped.md`; test goes green. No earlier ops-log section is edited. What the test proves: the records exist, carry the readings, and leak no identity or secrets.
+4. (C) Gates: `uv run pytest -q`, `uv run ruff check && uv run ruff format --check && uv run mypy`, `scripts/scan-identity` prints nothing. Agents do not commit; the orchestrator commits. Board files under `stories/` are not touched.
+
+### Stop conditions
+- Main moved from b4332c4 before the ship, any guard fails, ship fails, or the stack is unhealthy: record, roll back once to 6d070698ae23648d11606a09768134a4bd296800 only if unhealthy, and report. 2026-12-04 still failing after the 2026-12-09 tick: record readings and return needsHumanInput.
+
+## Implementation Notes
+
+- 2026-12-07T14:13:04.273Z: lease heartbeat 2026-12-07T14:13Z: work in progress
+- 2026-12-07T14:53:04.690Z: lease heartbeat 2026-12-07T14:53Z: work in progress
+- 2026-12-07T15:33:05.053Z: lease heartbeat 2026-12-07T15:33Z: work in progress
+- 2026-12-07T16:07:37.328Z: Segment A done 2026-12-07 13:37Z (SEGMENT A: OK): shipped main b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3 once, rc 0, stack healthy by 13:37:59Z, current and images at the sha, NRestarts 0, location LOADED, schedules and sensors unchanged, 0 in progress, no rollback. Segment B after the 2026-12-08 tick, from 04:35Z.
+- 2026-12-07T16:13:05.253Z: lease heartbeat 2026-12-07T16:13Z: work in progress
+- 2026-12-07T16:53:05.435Z: lease heartbeat 2026-12-07T16:53Z: work in progress
+- 2026-12-07T17:33:05.713Z: lease heartbeat 2026-12-07T17:33Z: work in progress
