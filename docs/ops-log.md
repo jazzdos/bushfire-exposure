@@ -836,3 +836,40 @@ Human step H4 was applied on 2026-12-06 with the `fire-exposure-tf` AWS profile,
 ### Next steps
 
 The site bucket stays empty until the first `site` run after this story merges and ships. That run, a 200 on the distribution `index.html` and the `status.json` date are a follow-up after the merge, because `deploy/ship.sh` ships only main. The standards inventory change is the patch `docs/handoffs/2026-12-standards-inventory-site.patch`, which Jarrod applies at merge.
+
+## 2026-12-06 Site publisher shipped and live site confirmed
+
+Story st-168e was split from st-bd54 on 2026-12-06 with Jarrod's approval. st-bd54 adds the S3 client, the `site` asset, the `site_after_daily` sensor (registered stopped) and the site-key wiring, but its first acceptance criterion needs a live run on luminosity, and `deploy/ship.sh` ships only commits on main. This entry records the ship, the first `site_job` run, the live checks, the sensor start and the first daily tick after it. No tracked code changed. Segment A ran on 2026-12-06 and segment B on 2026-12-07 after the daily tick had finished.
+
+- **Ship.** `deploy/ship.sh` was run once for main `6d070698ae23648d11606a09768134a4bd296800`. The previous release was `60e7819`, so `current` pointed at `releases/60e7819609e765b03bb158c07dcd76fd96feb963` before and at `releases/6d070698ae23648d11606a09768134a4bd296800` after. It started at 06:21:30Z on the luminosity clock, was backgrounded with nohup and exited 0. The output ended with "no migrations to apply" and "CHECKPOINT", and a scan of its 188 lines for secret, password, key, dsn and home path found nothing.
+- **Preflight.** Dagster had 0 runs in progress (checked at 05:50Z and again at 06:21:26Z). The location `fire_exposure` was LOADED. `daily_refresh` was RUNNING with the next tick at 2026-12-07T02:17Z. Local main was the shipped sha, an ancestor check passed and `deploy/ship.sh --dry-run` exited 0. Before the ship, CloudFront `index.html` and the direct S3 `index.html` both returned `403`.
+- **Health afterward.** At 06:22:35Z the first poll was healthy: postgis Up (healthy), code Up (healthy), dagster-webserver Up, dagster-daemon Up. The code, webserver and daemon images were all `fire-exposure:6d070698ae23648d11606a09768134a4bd296800`, and `FIRE_EXPOSURE_GIT_SHA` in the code container matched. The five site names (`SITE_AWS_ACCESS_KEY_ID`, `SITE_AWS_SECRET_ACCESS_KEY`, `FIRE_EXPOSURE_SITE_BUCKET`, `FIRE_EXPOSURE_SITE_DISTRIBUTION_ID`, `FIRE_EXPOSURE_SITE_REGION`) were set in the code container; only names were checked. `fire-exposure.service` was active with NRestarts 0. The location was LOADED, `site_job`, the `site` asset and the `site_after_daily` sensor (STOPPED) were listed, and the schedules and the run counts were unchanged.
+- **Manual site run.** `site_job` was launched once by hand at 06:23:09Z with the `launchRun` mutation. Run id `b2ad2df1-689b-44da-9017-c95e506b43f5` was QUEUED, then STARTING at 06:23:13Z, then SUCCESS at 06:24:14Z, a duration of about 65 s. Its single step `site` succeeded. The `site` materialization recorded uploaded 388, unchanged 0, deleted 0 and latest_date 2026-12-05. Afterward 0 runs were in progress.
+- **AC1 curl, 06:24:23Z.** The first request, so there was no 403 caching delay.
+  - `curl -s -o /dev/null -w '%{http_code}' https://dezbazxl8aqhc.cloudfront.net/index.html` printed `200`.
+  - `curl -s https://dezbazxl8aqhc.cloudfront.net/status.json` showed `latest_date` 2026-12-05, the same as the run's latest_date metadata. Its `last_daily_run` had status succeeded and partition_date 2026-12-05.
+- **AC2 direct S3.** `curl -s -o /dev/null -w '%{http_code}' https://jazzdos-fire-exposure-site.s3.ap-southeast-2.amazonaws.com/index.html` printed `403`. The bucket stays private and is reached only through CloudFront.
+- **Sensor start.** The code was checked first. `site_after_daily` looks only at runs tagged `dagster/schedule_name=daily_refresh`, and only groups those that carry the `fire_exposure/tick_date` tag. The 2026-12-06 daily runs were made by the old code and have no tick tag, so the first evaluation had to skip. The manual run has no schedule tag, so it is not counted either. `startSensor` was sent once at 06:24:38Z and returned status RUNNING. The first tick, at 06:24:41Z, was SKIPPED with the reason "no daily tick has finished since the last site publish". It requested no run (run ids empty, no error). The run total stayed at 819.
+- **Next-tick check, 2026-12-07 at 04:45Z.** Nothing was shipped, launched or changed. `current` was unchanged and all four services were up.
+  - Six runs carried `fire_exposure/tick_date=2026-12-07`: five `daily_refresh` partition runs (2026-12-02 to 2026-12-06) and one `site` run. Statuses were SUCCESS for 2026-12-02, 2026-12-03, 2026-12-05 and 2026-12-06, and FAILURE for 2026-12-04.
+  - All five daily runs finished, the last at 02:20:49Z. A failed run counts as finished for the sensor, as specified.
+  - The sensor requested exactly one run at its 02:21:15Z tick, 26 s after the last daily run ended: run `857d644b-e070-4cd7-b585-cbc7cc993f71`, job `site_job`, run key `site:2026-12-07`, tags `dagster/sensor_name=site_after_daily` and `fire_exposure/tick_date=2026-12-07`. It ran from 02:21:22Z to 02:21:32Z and succeeded. Runs tagged with the sensor name: 1. Runs with run key `site:2026-12-07`: exactly one.
+  - The materialization recorded uploaded 7, unchanged 382, deleted 0 and latest_date 2026-12-06 (7 plus 382 is 389 files, against 388 before).
+  - Of the last 80 sensor ticks, 79 were SKIPPED and 1 was SUCCESS. The ten most recent (03:56Z to 04:41Z, every 5 minutes) were all SKIPPED with no error.
+  - CloudFront `index.html` printed `200`, and `status.json` showed `latest_date` 2026-12-06 with a `last_daily_run` of status succeeded, partition_date 2026-12-06, started 2026-12-07T02:20:31Z and finished 2026-12-07T02:20:38Z. That is the 2026-12-07 tick's data. The first poll needed no wait. The direct S3 `index.html` printed `403`.
+  - Dagster had 0 runs in progress at the end, with SUCCESS 466, FAILURE 9 and CANCELED 350 (825 in all).
+- **Sensor state.** `site_after_daily` is RUNNING with a minimum interval of 300 s.
+
+### Deviations and observations
+
+- The preflight rule "no timer fires within the next 20 minutes" could not hold on 2026-12-06, because the user timers on luminosity recur every 15 to 30 minutes. None of them is a fire-exposure unit. The nearest fire-exposure timers were logrotate at 13:00Z and the backup at 15:30Z. The ship went ahead on that reading, as in the st-2bfd ship.
+- The 2026-12-04 daily partition run `67843bd7-740d-4b44-a5a6-a47c670fde7a` failed at step `hotspots` (step `firms_raw` succeeded) between 02:18:58Z and 02:19:13Z on 2026-12-07. The sensor treated it as finished and published what the mart held. This is a daily pipeline matter outside this story and was not fixed here.
+- Nothing was uploaded to S3 and no invalidation was made by hand. Only the Dagster `site` runs did that.
+
+### Acceptance criteria
+
+1. After the manually launched `site` run succeeds, the CloudFront `index.html` prints 200 and `status.json` shows that run's date: Met. `200` at 06:24:23Z and `latest_date` 2026-12-05, equal to the run's latest_date metadata.
+2. The direct S3 URL for `index.html` still returns 403: Met. `403` on 2026-12-06 and again on 2026-12-07.
+3. The `site_after_daily` sensor is running and, after the next `daily_refresh` tick finishes, has requested exactly one `site` run with run key `site:<tick date>`: Met. Status RUNNING, and exactly one run with run key `site:2026-12-07` (run `857d644b-e070-4cd7-b585-cbc7cc993f71`, SUCCESS), with `status.json` then showing the 2026-12-06 data.
+4. A dated `docs/ops-log.md` entry records the ship, the site run, both curl results and the sensor state, with no em dash, IP or 12-digit number: Met. This entry, checked by `tests/test_site_live_records.py`.
+5. `docs/walkthroughs/59-site-live.md` exists with the four walkthrough headings in order: Met.
