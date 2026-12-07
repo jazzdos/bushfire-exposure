@@ -6,7 +6,7 @@ epic: st-074d
 priority: P2
 depends_on: [st-bd54]
 discovered_from: st-bd54
-touches: [docs/ops-log.md, docs/walkthroughs/59-site-live.md, tests/test_site_records.py]
+touches: [docs/ops-log.md, docs/walkthroughs/59-site-live.md, docs/walkthroughs/60-emergency-wa-notice.md, src/fire_exposure/publish/render.py, src/fire_exposure/publish/templates/index.html, src/fire_exposure/publish/templates/status.html, stories/st-168e-ship-the-site-publisher-and-confirm-the.md, stories/st-470e-remove-the-old-postgis-data-directory-fr.md, stories/st-550e-point-site-readers-to-emergency-wa-for-c.md, stories/st-bd54-publish-the-site-to-s3-after-each-daily.md, tests/test_emergency_wa_walkthrough.py, tests/test_publish.py, tests/test_site_live_records.py]
 exclusive: false
 created: 2026-12-06
 updated: 2026-12-07
@@ -96,3 +96,7 @@ Segment B, batches 1 to 3, after 2026-12-07 04:30Z.
 - 2026-12-07T03:07:17.915Z: Lease: still working (heartbeat 32).
 - 2026-12-07T03:47:18.135Z: Lease: still working (heartbeat 33).
 - 2026-12-07T04:27:18.376Z: Lease: still working (heartbeat 34).
+- 2026-12-07T05:07:18.716Z: Lease: still working (heartbeat 35).
+- 2026-12-07T05:47:19.028Z: Lease: still working (heartbeat 36).
+- 2026-12-07T06:27:19.336Z: Lease: still working (heartbeat 37).
+- 2026-12-07T06:55:08.740Z: Segment B done 2026-12-07 04:45Z (read-only): tick 2026-12-07 had 5 partitions, 2026-12-04 FAILURE at step hotspots (run 67843bd7, counts as finished for the sensor). Sensor requested exactly one run site:2026-12-07 (857d644b, SUCCESS, uploaded 7, unchanged 382, deleted 0). CloudFront index.html 200, status.json latest_date 2026-12-06, S3 direct 403. Build verification: 1285 passed, 1 skipped, 3 deselected; ruff, format, mypy clean. Committed on story/st-168e.

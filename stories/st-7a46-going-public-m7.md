@@ -7,7 +7,7 @@ depends_on: [st-12b3, st-536e]
 touches: []
 exclusive: false
 created: 2026-11-20
-updated: 2026-11-20
+updated: 2026-12-07
 parked_complexity: routine
 ---
 ## Description
@@ -21,6 +21,7 @@ Board conventions are in epic E0 and AGENTS.md.
 ## Implementation Notes
 
 - 2026-11-20T07:22:26.754Z: Answer 2026-11-20: Jarrod approved option (c). This epic now depends on its child stories (st-12b3,st-536e), so it becomes ready only when every child is done; the worker then closes it with story done --allow-empty. A child added to this epic later must be added to its depends_on by hand.
+- 2026-12-07T04:43:55.212Z: History clean-up input (2026-12-07): recorded plans put the worktree home path into board files in commits 6d07069 (stories/st-bd54..., line 37) and 75ed2e2 (stories/st-550e..., Implementation Plan heading). Both are scrubbed in the working tree; the history rewrite before going public must cover them.
 
 ## Questions
 
