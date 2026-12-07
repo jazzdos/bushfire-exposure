@@ -297,12 +297,27 @@ def _status_verify_html(snapshot: Snapshot) -> str:
     )
 
 
+EMERGENCY_WA_URL: Final = "https://www.emergency.wa.gov.au/"
+
+
+def emergency_notice_html() -> str:
+    """The notice shown on every page: hotspots are not warnings."""
+    return (
+        '<p class="emergency" id="emergency-wa-notice">'
+        "These are satellite hotspots from NASA FIRMS, loaded once a day, "
+        "so the newest data is about a day old. They are not fire warnings. "
+        "For current incidents and warnings, see "
+        f'<a href="{EMERGENCY_WA_URL}">Emergency WA</a>.</p>'
+    )
+
+
 def status_html(snapshot: Snapshot) -> str:
     """The human-readable status page, with times in Perth time."""
     latest = snapshot.latest_date
     return _fill(
         _template("status.html"),
         {
+            "EMERGENCY_NOTICE": emergency_notice_html(),
             "LATEST": _text(_iso(latest)) if latest else "no data yet",
             "RUN": _status_run_html(snapshot),
             "FRESHNESS": _status_freshness_html(snapshot),
@@ -335,6 +350,7 @@ def index_html(snapshot: Snapshot) -> str:
             "MAPLIBRE_JS": MAPLIBRE_JS_URL,
             "HEADER": header,
             "NOTICE": notice,
+            "EMERGENCY_NOTICE": emergency_notice_html(),
             "CONFIG_JSON": script_json(config),
             "HOTSPOTS_JSON": escape_script(
                 hotspots_geojson(snapshot).decode("ascii").rstrip("\n")
