@@ -95,6 +95,7 @@ Expected: pytest and the lint gate pass, and `scripts/scan-identity` prints noth
 
 **How do I roll back?**
 
+- Since 2026-12-07 this rollback no longer exists: the old directory was removed (walkthrough 61, `docs/walkthroughs/61-old-pg-dir-removed.md`). Recovery is now from the nightly `pg_dump`.
 - Set host.env to `FIRE_EXPOSURE_PG_DATA=/mnt/data/fire-exposure/pg`, then run `systemctl --user restart fire-exposure.service`.
 - Any write since the move is lost on rollback unless the data is copied back first. To keep them: stop the stack cleanly, then run the same uid 999 copy in reverse, new tree to old.
 - Never roll `current` back past st-1950. The older release hardcodes the old path.
