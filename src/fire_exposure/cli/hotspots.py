@@ -270,10 +270,12 @@ def _load(
                 "action": result.action,
                 "row_count": result.row_count,
                 "duplicates_collapsed": result.duplicates_collapsed,
+                "conflicts_resolved": result.conflicts_resolved,
             }
             typer.echo(
                 f"{sensor}: {result.action} {result.row_count} rows from {stem} "
-                f"({result.duplicates_collapsed} duplicates collapsed)"
+                f"({result.duplicates_collapsed} duplicates collapsed, "
+                f"{result.conflicts_resolved} conflicts resolved)"
             )
 
 

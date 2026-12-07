@@ -952,3 +952,63 @@ The rollback in the 2026-12-05 entry (set host.env back to `/mnt/data/fire-expos
 4. This entry exists with the readings and the rollback statement, and no earlier section was edited: Met.
 5. `docs/walkthroughs/61-old-pg-dir-removed.md` has the four H2 sections, and `tests/test_old_pg_dir_records.py` pins the heading and the headings: Met.
 6. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1316 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
+
+## 2026-12-07 Daily hotspots failure for partition 2026-12-04
+
+Story st-5b19 recorded and fixed, in the repo, the failure of the daily hotspots step for partition 2026-12-04. It was found by st-168e segment B. The readings below are read-only, made on 2026-12-07 between 11:05Z and 11:15Z, outside the no-touch windows. They were Dagster GraphQL queries through the webserver container. There were 0 changes to luminosity, nothing was left on the host, and no container environment was read. The fix is in this branch and is not shipped. No ship, no run and no Dagster launch happened in this story. Times are UTC by the luminosity clock.
+
+### Failed runs
+
+- **Count.** Dagster had 9 runs with status FAILURE on 2026-12-07. Exactly three were created since 2026-12-05 00:00Z. The other six are the backfill and golden-run failures of 2026-11-17 to 2026-11-21, before the window.
+- **Shape.** All three are job `daily_assets` with the tag schedule `daily_refresh`, partition 2026-12-04, failure_reason `STEP_FAILURE` at step `hotspots`. Step `firms_raw` was SUCCESS in each.
+
+  | Tick | Run id | Partition | Step | Error class |
+  |---|---|---|---|---|
+  | 2026-12-05 (02:20:18Z to 02:20:32Z) | 38f45ecf-6202-4bcd-9c0d-2538697c93c9 | 2026-12-04 | hotspots | dagster._core.definitions.events.Failure |
+  | 2026-12-06 (02:18:53Z to 02:19:22Z) | e97a3489-b924-442d-8160-b8938f1fe4de | 2026-12-04 | hotspots | dagster._core.definitions.events.Failure |
+  | 2026-12-07 (02:18:58Z to 02:19:13Z) | 67843bd7-740d-4b44-a5a6-a47c670fde7a | 2026-12-04 | hotspots | dagster._core.definitions.events.Failure |
+
+- **Error text.** Identical in all three and it holds no secrets. The `Failure` is raised by `steps.failures_scrubbed`, which hides the original exception with `from None`. The message is `DuplicateHotspotError: hotspot_id 02f31f308eabc918696743d05696ddf618c78ab2 appears twice with different values in: frp, bright_ti4, bright_ti5`.
+- **Skipped downstream.** The five `hotspots_*` asset checks, `exposure_daily` and its three checks.
+
+### Root cause
+
+`validate_slice` in `src/fire_exposure/load/hotspots.py` refused the whole body when two rows shared a `hotspot_id` with different values (rule 5 of the loader re-run rules in that module, walkthrough 10). The id is the sha1 of longitude and latitude at 5 dp, the UTC minute, the instrument and the satellite.
+
+- **The body.** The landed file `raw/firms_viirs_noaa20_nrt/<stamp>/VIIRS_NOAA20_NRT_2026-12-04.csv` has 2468 data lines and the same content on all three ticks. It holds two pairs of separate detections, both from N20 at 16:28Z.
+
+  | Latitude | Longitude | bright_ti4 | bright_ti5 | frp | hotspot_id |
+  |---|---|---|---|---|---|
+  | -19.5337 | 123.60883 | 343.33 and 345.04 | 266.53 and 268.81 | 5.38 and 4.43 | 02f31f308eabc918696743d05696ddf618c78ab2 |
+  | -19.52851 | 123.61006 | 346.7 and 349.99 | 273.06 and 274.28 | 10.42 and 11.2 | 18edda615d590dd684363122d7109551bd3aa967 |
+
+  Within each pair scan 0.35, track 0.57, confidence n, version 2.0NRT and daynight N are equal. The second id is not named in the error, because the first conflict aborts validation.
+- **Scope of the data problem.** A scan of all 1398 landed FIRMS CSV files found conflicting ids in this one file only. The NOAA21 and MODIS 2026-12-04 bodies have none.
+- **Effect.** The check runs before the transaction, and NOAA20 precedes NOAA21 and MODIS in the load order (SNPP ended 2026-11-02). So `core.hotspot_slice` has no slice for 2026-12-04 for any sensor. The slices for 2026-12-02, 2026-12-03, 2026-12-05 and 2026-12-06 all exist for all three sensors. There is no 2026-12-04 exposure.
+- **Classification.** The check is a deliberate blocking data check on upstream FIRMS data, and the loader had no policy for this case. The failure was correct as a refusal of ambiguous data and wrong in scope. Exposure filters on confidence class and position, not on FRP or brightness, so either row gives the same exposure.
+
+### Fix
+
+In this branch, not shipped.
+
+- **Rule.** Conflicting same-id rows are resolved by keeping the higher `confidence_pct`, then the higher `frp`, then the first seen. Identical duplicates still collapse as before.
+- **Visibility.** Each discarded row is logged at WARNING with the id and the differing field names. `conflicts_resolved` is returned on `SliceLoadResult`, stored in the `loaded` run counts, and shown in the CLI line.
+- **Removed.** `DuplicateHotspotError` no longer exists.
+- **Tests.** `tests/test_load_hotspots.py` reproduces the failure with the four real rows. It fails with `DuplicateHotspotError` before the fix and passes after.
+
+### Repair path and approvals
+
+Nothing was shipped or run in this story. Jarrod chose this design on 2026-12-07: keep the row with the higher confidence, then the higher FRP, log a WARNING and count `conflicts_resolved`. It replaces the refusal in rule 5 of the loader re-run rules in `src/fire_exposure/load/hotspots.py`. He also approved shipping main once as soon as this story merges, with `deploy/ship.sh`, inside 04:30Z to 15:00Z and with no run in progress. That means today if ready before 15:00Z, otherwise 2026-12-08 after 04:30Z. There is no manual single-partition run.
+
+- **Retry window.** Each daily tick covers the five days before the tick date. The 2026-12-08 tick covers 2026-12-03 to 2026-12-07, and the 2026-12-09 tick covers 2026-12-04 to 2026-12-08. Either tick retries 2026-12-04 after the ship, and the 2026-12-10 tick is the first that no longer covers it.
+- **Ship today.** The 2026-12-08 tick repairs 2026-12-04.
+- **Ship on 2026-12-08.** That tick fails once more the same way, and the 2026-12-09 tick repairs 2026-12-04.
+- **Follow-up.** The ship and the check that 2026-12-04 loaded are a follow-up story, because `deploy/ship.sh` ships only main commits.
+
+### Acceptance criteria
+
+1. The three failed runs are recorded with tick, run id, partition, step, error class and the error text, and the other six FAILURE runs are placed before the window: Met.
+2. The root cause is stated with the two conflicting id pairs, and the test `tests/test_load_hotspots.py` reproduces it with the four real rows: Met.
+3. The repair path, the retry window and Jarrod's approvals are recorded, and nothing was shipped, run or launched: Met.
+4. This entry exists, `docs/walkthroughs/62-hotspots-partition-failure.md` has the four H2 sections, `docs/walkthroughs/10-slice-replace.md` points to it, and `tests/test_hotspots_partition_failure_records.py` pins them, with no earlier section edited: Met.
+5. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1342 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
