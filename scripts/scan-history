@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Secret scan from STANDARDS section 5 over full git history, plus scan-identity.
+# Secret scan from STANDARDS section 5 over full git history, plus two identity
+# scans: scan-identity in tree mode checks the tracked files at the working tree,
+# and scan-identity --history checks the added lines and the message of every
+# commit, so a match added in one commit and removed in a later one is found.
 # Run once more just before H6 (making the repo public).
 #
 # Scope: ALL refs, including merge commit diffs. An unmerged branch becomes public history
@@ -7,11 +10,12 @@
 # goes public. The cost is that dummy keys on unmerged branches are reached, so
 # they are allowlisted by exact value in .gitleaks.toml.
 #
-# Run on a clean checkout: uncommitted board files can make scan-identity fail.
+# Run on a clean checkout: uncommitted board files can make the tree-mode
+# scan-identity fail.
 # Output is redacted (--redact) and no report file is written.
 set -uo pipefail
 top=$(git rev-parse --show-toplevel) || exit 2
-cd "$top"
+cd "$top" || exit 2
 if ! command -v gitleaks >/dev/null 2>&1; then
   echo 'scan-history: gitleaks not found on PATH' >&2
   exit 2
@@ -21,6 +25,8 @@ gitleaks git --config "$top/.gitleaks.toml" --log-opts="--all --full-history -m"
 leaks_rc=$?
 "$top/scripts/scan-identity"
 identity_rc=$?
+"$top/scripts/scan-identity" --history
+history_rc=$?
 if [ "$leaks_rc" -eq 0 ]; then
   echo 'scan-history: gitleaks clean' >&2
 else
@@ -31,7 +37,12 @@ if [ "$identity_rc" -eq 0 ]; then
 else
   echo 'scan-history: scan-identity FAILED' >&2
 fi
-if [ "$leaks_rc" -eq 0 ] && [ "$identity_rc" -eq 0 ]; then
+if [ "$history_rc" -eq 0 ]; then
+  echo 'scan-history: scan-identity (history) clean' >&2
+else
+  echo 'scan-history: scan-identity (history) FAILED' >&2
+fi
+if [ "$leaks_rc" -eq 0 ] && [ "$identity_rc" -eq 0 ] && [ "$history_rc" -eq 0 ]; then
   exit 0
 fi
 exit 1

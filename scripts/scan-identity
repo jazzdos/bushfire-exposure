@@ -7,27 +7,125 @@
 # names that merely start with app.
 # The home-directory alternative in the regex is written with a one-character
 # class so the script's own text does not match it; the matched set is unchanged.
+#
+# Usage: scan-identity [--history]
+#   (no argument)  scan the tracked files at the working tree. Output lines are
+#                  <path>:<line>:<match>.
+#   --history      scan the added lines of every commit reachable from any ref,
+#                  plus every commit message, so a match added in one commit and
+#                  removed in a later one is still found. A merge commit shows
+#                  only the lines that came from neither parent. Output lines
+#                  are <sha>:<path>:<match> or <sha>:commit-message:<match>.
+# Exit status: 0 clean, 1 at least one match, 2 usage error or scan failure.
 set -euo pipefail
+case "$#:${1-}" in
+  0:) mode=tree ;;
+  1:--history) mode=history ;;
+  *)
+    echo 'usage: scan-identity [--history]' >&2
+    exit 2
+    ;;
+esac
 # Fail closed: any error in the scan (not a git repo, an unreadable or missing
 # tracked file, a failing pipeline stage) aborts with a nonzero status. Only
 # grep exit 1 (no match) counts as clean.
 top=$(git rev-parse --show-toplevel) || exit 2
 cd "$top"
+PATTERN='/Users/(\.*/)*[A-Za-z0-9._<>-]*|/hom[e]/(\.*/)*[A-Za-z0-9._<>@-]*|([0-9]{1,3}\.){3}[0-9]{1,3}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}'
+export PATTERN
 # grep exits 1 for "no match" and above 1 for errors. The inner wrapper maps 0
 # and 1 to success and anything else to 255, which makes xargs stop and fail.
 scan_files() {
-  grep -HnoE '/Users/(\.*/)*[A-Za-z0-9._<>-]*|/hom[e]/(\.*/)*[A-Za-z0-9._<>@-]*|([0-9]{1,3}\.){3}[0-9]{1,3}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}' "$@" || {
+  grep -HnoE "$PATTERN" "$@" || {
     rc=$?
     [ "$rc" -eq 1 ] || exit 255
   }
 }
 export -f scan_files
 drop() { grep -vE "$1" || [ "$?" -eq 1 ]; }
+# Filters for matches, shared by both modes. Each filter is anchored on the end
+# of the line, which is the match, so it works on any <label>:<match> line.
+drop_allowed() {
+  drop 'users\.noreply\.github\.com$|:noreply@anthropic\.com$' \
+    | drop ':(/Users/|/hom[e]/)(<[a-z]+>)?\.*$|:/hom[e]/app\.*$' \
+    | drop ':(127\.0\.0\.1|0\.0\.0\.0)$'
+}
+
+scan_history() {
+  local tok rc
+  # tmp is global: the EXIT trap runs after this function has returned.
+  tmp=$(mktemp -d) || return 2
+  trap 'rm -rf "$tmp"' EXIT
+  # The random directory name makes the markers in the log unguessable, so a
+  # commit message cannot forge one to hide text from the scan.
+  tok=${tmp##*/}
+  export LC_ALL=C
+  git -c core.quotepath=off log --all -p --cc -M --no-color --no-ext-diff \
+    --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+    --format="@@commit-$tok %H%n@@msg-$tok%n%B%n@@endmsg-$tok" >"$tmp/log" || return 2
+  # One pass writes two line-aligned files: the text to scan and its label.
+  awk -v tok="$tok" -v text="$tmp/text" -v labels="$tmp/labels" '
+    BEGIN { mode = "none"; sha = ""; path = ""; cols = 1 }
+    mode == "msg" {
+      if ($0 == "@@endmsg-" tok) { mode = "none"; next }
+      print $0 > text
+      print sha ":commit-message" > labels
+      next
+    }
+    $0 == "@@msg-" tok { mode = "msg"; next }
+    index($0, "@@commit-" tok " ") == 1 { sha = substr($0, length(tok) + 11); mode = "none"; next }
+    /^diff --(git|cc|combined) / { mode = "hdr"; path = ""; next }
+    /^@@+ / {
+      if (mode == "hdr" || mode == "hunk") {
+        n = 0
+        while (substr($0, n + 1, 1) == "@") n++
+        cols = n - 1
+        mode = "hunk"
+      }
+      next
+    }
+    mode == "hdr" && /^\+\+\+ / {
+      path = substr($0, 5)
+      sub(/\t.*$/, "", path)
+      if (path == "/dev/null") path = ""
+      else sub(/^b\//, "", path)
+      next
+    }
+    mode == "hunk" {
+      pre = substr($0, 1, cols)
+      plus = sprintf("%*s", cols, "")
+      gsub(/ /, "+", plus)
+      if (pre != plus) next
+      if (path ~ /\.lock$|\.lockb$|package-lock\.json$/) next
+      print substr($0, cols + 1) > text
+      print sha ":" path > labels
+    }
+  ' "$tmp/log" || return 2
+  : >>"$tmp/text"
+  : >>"$tmp/labels"
+  grep -anoE "$PATTERN" "$tmp/text" >"$tmp/hits" || {
+    rc=$?
+    [ "$rc" -eq 1 ] || return 2
+  }
+  # Join "N:match" back to line N of the labels: "label:match".
+  awk 'NR == FNR { lab[FNR] = $0; next }
+    { i = index($0, ":"); print lab[substr($0, 1, i - 1)] ":" substr($0, i + 1) }
+  ' "$tmp/labels" "$tmp/hits" | drop_allowed >"$tmp/found" || return 2
+  if [ -s "$tmp/found" ]; then
+    cat "$tmp/found"
+    return 1
+  fi
+}
+
+if [ "$mode" = history ]; then
+  status=0
+  scan_history || status=$?
+  exit "$status"
+fi
+
 found=$(git ls-files -z -- . ':!*.lock' ':!*.lockb' ':!*package-lock.json' \
   | xargs -0 bash -c 'scan_files "$@"' _ \
-  | drop 'users\.noreply\.github\.com$|:noreply@anthropic\.com$' \
-  | drop ':(/Users/|/hom[e]/)(<[a-z]+>)?\.*$|:/hom[e]/app\.*$' \
-  | drop ':(127\.0\.0\.1|0\.0\.0\.0)$') || {
+  | drop_allowed) || {
   echo 'scan-identity: scan could not complete' >&2
   exit 2
 }

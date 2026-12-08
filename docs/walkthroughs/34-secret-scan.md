@@ -201,3 +201,5 @@ The script is the single pre-public check, so it fails when either half fails. T
 ### What does `--redact` do?
 
 It replaces the matched secret with `REDACTED` in gitleaks output, so a finding does not print the secret into the terminal, a CI log or a captured file. The fingerprint and file and line still identify the finding.
+
+History mode for the identity scan now exists as `scripts/scan-identity --history`, which `scripts/scan-history` also runs; see `docs/walkthroughs/64-history-home-paths.md`.

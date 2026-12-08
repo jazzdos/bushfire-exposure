@@ -47,3 +47,5 @@ Expected: one line naming `a.txt`, then `rc=1`. Replacing the file content with 
 **What about the placeholder loophole?** A lower-case word in angle brackets after either prefix passes, so a real name written that way would not be caught. Real paths do not contain angle brackets, so this is accepted. Upper-case placeholders are still reported.
 
 **What happens to history?** The scan reads tracked files at the working tree only. The two real home paths once in the st-845d and st-ae73 plans are gone from the tree but remain in history. M7 decides what to do about them, using `scripts/scan-history`, before the repo goes public.
+
+History mode now exists as `scripts/scan-identity --history`, so a home path that was added and later removed is found; see `docs/walkthroughs/64-history-home-paths.md`.
