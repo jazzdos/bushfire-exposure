@@ -3,7 +3,7 @@ id: st-7a46
 title: Going public (M7)
 type: epic
 priority: P2
-depends_on: [st-12b3, st-536e]
+depends_on: [st-12b3, st-536e, st-5344]
 touches: []
 exclusive: false
 created: 2026-11-20

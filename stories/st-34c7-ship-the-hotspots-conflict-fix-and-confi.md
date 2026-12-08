@@ -5,10 +5,10 @@ type: chore
 priority: P1
 depends_on: [st-5b19]
 discovered_from: st-5b19
-touches: [docs/ops-log.md, docs/walkthroughs/63-hotspots-fix-shipped.md]
+touches: [README.md, docs/images/live-site.png, docs/ops-log.md, docs/walkthroughs/35-readme.md, docs/walkthroughs/63-hotspots-fix-shipped.md, stories/st-12b3-finish-the-readme-for-the-public-repo.md, stories/st-34c7-ship-the-hotspots-conflict-fix-and-confi.md, tests/test_hotspots_fix_shipped_records.py, tests/test_readme_links.py, tests/test_readme_walkthrough.py]
 exclusive: false
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-08
 ---
 # Ship the hotspots conflict fix and confirm 2026-12-04 loads
 
@@ -68,3 +68,35 @@ Story st-5b19 changes `validate_slice` in `src/fire_exposure/load/hotspots.py` s
 - 2026-12-07T16:13:05.253Z: lease heartbeat 2026-12-07T16:13Z: work in progress
 - 2026-12-07T16:53:05.435Z: lease heartbeat 2026-12-07T16:53Z: work in progress
 - 2026-12-07T17:33:05.713Z: lease heartbeat 2026-12-07T17:33Z: work in progress
+- 2026-12-07T18:13:05.913Z: lease heartbeat 2026-12-07T18:13Z: work in progress
+- 2026-12-07T18:53:06.144Z: lease heartbeat 2026-12-07T18:53Z: work in progress
+- 2026-12-07T19:33:06.375Z: lease heartbeat 2026-12-07T19:33Z: work in progress
+- 2026-12-07T20:13:06.573Z: lease heartbeat 2026-12-07T20:13Z: work in progress
+- 2026-12-07T20:53:06.794Z: lease heartbeat 2026-12-07T20:53Z: work in progress
+- 2026-12-07T21:33:07.005Z: lease heartbeat 2026-12-07T21:33Z: work in progress
+- 2026-12-07T22:13:07.199Z: lease heartbeat 2026-12-07T22:13Z: work in progress
+- 2026-12-07T22:53:07.426Z: lease heartbeat 2026-12-07T22:53Z: work in progress
+- 2026-12-07T23:33:07.665Z: lease heartbeat 2026-12-07T23:33Z: work in progress
+- 2026-12-08T00:13:07.888Z: lease heartbeat 2026-12-08T00:13Z: work in progress
+- 2026-12-08T00:53:08.109Z: lease heartbeat 2026-12-08T00:53Z: work in progress
+- 2026-12-08T01:33:08.311Z: lease heartbeat 2026-12-08T01:33Z: work in progress
+- 2026-12-08T02:13:08.518Z: lease heartbeat 2026-12-08T02:13Z: work in progress
+- 2026-12-08T02:53:08.779Z: lease heartbeat 2026-12-08T02:53Z: work in progress
+- 2026-12-08T03:33:09.018Z: lease heartbeat 2026-12-08T03:33Z: work in progress
+- 2026-12-08T04:13:09.245Z: lease heartbeat 2026-12-08T04:13Z: work in progress
+- 2026-12-08T04:53:09.464Z: lease heartbeat 2026-12-08T04:53Z: work in progress
+- 2026-12-08T05:33:09.660Z: lease heartbeat 2026-12-08T05:33Z: work in progress
+- 2026-12-08T06:13:09.859Z: lease heartbeat 2026-12-08T06:13Z: work in progress
+- 2026-12-08T06:53:10.090Z: lease heartbeat 2026-12-08T06:53Z: work in progress
+- 2026-12-08T07:33:10.327Z: lease heartbeat 2026-12-08T07:33Z: work in progress
+- 2026-12-08T08:13:10.558Z: lease heartbeat 2026-12-08T08:13Z: work in progress
+- 2026-12-08T08:53:10.780Z: lease heartbeat 2026-12-08T08:53Z: work in progress
+- 2026-12-08T09:33:10.995Z: lease heartbeat 2026-12-08T09:33Z: work in progress
+- 2026-12-08T10:13:11.188Z: lease heartbeat 2026-12-08T10:13Z: work in progress
+- 2026-12-08T10:53:11.419Z: lease heartbeat 2026-12-08T10:53Z: work in progress
+- 2026-12-08T11:33:11.634Z: lease heartbeat 2026-12-08T11:33Z: work in progress
+- 2026-12-08T11:54:42.413Z: 2026-12-08 11:55Z: Segment B finished SEGMENT B: OK at 11:34Z to 11:35Z (tick T 2026-12-08; the 2026-12-04 run SUCCESS; conflicts_resolved 2 for VIIRS_NOAA20), and both reviews approved it. lux then rebooted at about 11:50Z during segment C. The reboot cleared the session scratchpad, so the readings files were recovered from the segment C agent transcript. Segment C will be rerun.
+- 2026-12-08T12:35:47.140Z: Lease heartbeat: segment C build running in the orchestrator session.
+- 2026-12-08T13:15:47.439Z: Lease heartbeat: segment C build running in the orchestrator session.
+- 2026-12-08T13:55:47.692Z: Lease heartbeat: segment C build running in the orchestrator session.
+- 2026-12-08T14:02:09.440Z: Records committed as c1e3c74 on story/st-34c7: ops-log section, walkthrough 63 and the records test (red in a HEAD worktree, then 29 passed). Build verification: 1371 passed, 1 skipped, 3 deselected; ruff, format and mypy clean; scan-identity silent. Not in the ops log: a first segment B launch at 2026-12-08 04:37Z could not reach luminosity because Tailscale was stopped on lux, and it took no readings. Tailscale was started at Jarrod's go-ahead, and the readings were taken at 11:34Z to 11:35Z. Running story done.
