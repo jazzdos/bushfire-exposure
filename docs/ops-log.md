@@ -1103,3 +1103,113 @@ The segment B reading on 2026-12-08 at 11:34Z found the stack unchanged: the sam
 3. The sensor-requested site run succeeded and the live `index.html` has the `emergency-wa-notice` element and the Emergency WA link: Met. Run `1c99132a-4fe9-493b-b4b4-ace5ea4ac738` (run key `site:2026-12-08`) is SUCCESS, and `index.html` has 1 notice element and the link.
 4. This section and walkthrough 63 exist and a test pins them, with no manual partition or site run and no hand S3 upload or invalidation: Met. The files are `docs/walkthroughs/63-hotspots-fix-shipped.md` and `tests/test_hotspots_fix_shipped_records.py`.
 5. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1371 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
+
+## 2026-12-08 History rewritten to remove home paths
+
+Story st-5344 rewrote local main to remove six absolute home paths from story board files before the repo goes public (H6). Jarrod chose option (a) of the story question on 2026-12-08: rewrite local main with git-filter-repo and replace the paths with `.worktrees/st-<id>`. It ran in the first gap with no other story in progress, after st-34c7 closed. Nothing was pushed and no visibility changed. Pushing main and the flip stay Jarrod's.
+
+### Why
+
+Six commits that were not on origin each added one home path in a story board file. A scan of every commit's added lines with the `scripts/scan-identity` patterns found no email, no IP and no other identity hit. The earlier `scripts/scan-history` checked identity on the working tree only, so these commits were not caught.
+
+| Old id | New id | Date | File under `stories/` |
+|---|---|---|---|
+| `e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8` | `49695b79f37310671ae6fa5daf94bd4e6b98d37c` | 2026-11-23 | `st-06f9-build-the-static-heat-source-mask-from-d.md` |
+| `8cc7c5c796a7ef94163ff0b4c2d013c5097a3d0a` | `aa3a5104f218b09643d565522f126e7445f431e1` | 2026-11-28 | `st-ae73-ship-main-to-luminosity-before-the-first.md` |
+| `c238c9939c5d918ade1321a5d7b5e4afb9b1b157` | `67b0e72413f5c8c1d20287cdae2f0704a7d3085c` | 2026-12-02 | `st-845d-switch-the-exposure-building-count-to-th.md` |
+| `85e85ebd0675a6a7b317815836537d5bb74bac0b` | `ec325715e99849ba45f92b8b413c099315564621` | 2026-12-02 | `st-845d-switch-the-exposure-building-count-to-th.md` |
+| `6d070698ae23648d11606a09768134a4bd296800` | `07097cf350010152725d5622d2e9f62a526f6790` | 2026-12-06 | `st-bd54-publish-the-site-to-s3-after-each-daily.md` |
+| `75ed2e2d7efc05f968a1ea30490aa6eb85f05294` | `112ace955e2dbab73e6d0a174ff7f8b6d63f89f1` | 2026-12-07 | `st-550e-point-site-readers-to-emergency-wa-for-c.md` |
+
+### Method
+
+- **Backup.** A bundle of all refs, `pre-rewrite-all.bundle`, was made outside the repo with `git bundle create --all`. Its sha256 is `6edb3e5756e1de82a20b4953812870c85c92e553013dd89531c767b2f8960586`. No backup ref was made in the repo, because a ref there could be pushed.
+- **Rewrite.** It ran in a throwaway clone made with `git clone --no-local`, never in the main checkout. The tool was git-filter-repo with `--refs` set to main and story/st-5344, `--replace-text` replacing the worktree home path with `.worktrees/st-<id>`, and `--preserve-commit-hashes`.
+- **Moving the refs.** The clone's branches were fetched into temporary refs. Then `git update-ref <ref> <new> <old>` moved main and story/st-5344, and the temporary refs were deleted. The main checkout was not reset, so its uncommitted board files stayed.
+
+### Result
+
+| | Old | New |
+|---|---|---|
+| main tip | `a4a68c7177f6e6cb7cfd002d72c16dd4880f1ff3` | `51ec69c6945e8a37c16b0613f90f9ed49e24cfb7` |
+| story/st-5344 tip | `a4a68c7177f6e6cb7cfd002d72c16dd4880f1ff3` | `51ec69c6945e8a37c16b0613f90f9ed49e24cfb7` |
+| tree id | `b962cba340a5b2f02f965990a2dfe9b7cfb8ba81` | `b962cba340a5b2f02f965990a2dfe9b7cfb8ba81` |
+
+- **Count.** The history has 203 commits before and after.
+- **Ids.** 72 commit ids changed, from e8d95bb to the tip. The 131 commits before e8d95bb keep their ids.
+- **Trees.** 25 of the 72 commits have a different tree. Every difference is under `stories/` and is one of 36 path lines. The other 47 changed ids differ only because a parent id changed. The final trees are equal, so no board-file line differs at the tip.
+- **Origin.** `origin/main` 8cfd44b is still an ancestor of main, so the next push of main is a fast-forward and needs no force.
+- **Checks that passed.** The per-commit identity scan found nothing. The tree ids are equal. The ancestor check exited 0. The commit count is unchanged. The commits before e8d95bb are unchanged.
+
+### Scan from now on
+
+`scripts/scan-history` now runs `scripts/scan-identity --history`, which checks the added lines and the message of every commit. A home path added in any commit is flagged before H6, even if a later commit removes it. If one appears, the same procedure runs again: a bundle outside the repo, a rewrite in a throwaway clone, the four checks, then `git update-ref` with the old value, and a new section here.
+
+### Old-to-new commit ids
+
+Any old commit id quoted anywhere in the repo, in a commit message or in the evidence files is read through this map. The quoted ids in current docs were deliberately not edited, because a commit message cannot be edited without a further rewrite and one place that stays old would be less clear than one rule. The table covers every id of 7 characters or more in a tracked file on the old main that named a renumbered commit. Each new id has the same length as the quoted one.
+
+| Quoted id | New id | Subject |
+|---|---|---|
+| `0902644` | `5ff1e91` | st-2bfd: Record the PostGIS data move to the root SSD on luminosity |
+| `20afff0` | `8e92ffb` | story st-1380: board update |
+| `21ac92a` | `b5a2de3` | story st-6527: board update |
+| `27b80a2` | `c81fb81` | story st-1551: Stop deploy/ship.sh restarts from killing PostgreSQL mid-checkpoint |
+| `46802e7` | `86ce0a2` | story st-7b54: board update |
+| `4bb236e` | `a8194e4` | story st-deb5: board update |
+| `515445e` | `e455237` | story st-592f: board update |
+| `59bb6e8` | `f3b6e22` | story st-ae73: Ship main to luminosity before the first osm_monthly tick |
+| `5a11dc5` | `54774c3` | story st-970e: board update |
+| `5a11dc5c` | `54774c33` | story st-970e: board update |
+| `5a11dc5c0c167a1a85089a05c02653423cf15cff` | `54774c33645cabd3aed4e7a7c10ae1db7a945726` | story st-970e: board update |
+| `60e7819` | `f9f13ee` | story st-1950: board update |
+| `60e7819609e765b03bb158c07dcd76fd96feb963` | `f9f13eec9a8ca31a0c866c7832297b7f22f10ce1` | story st-1950: board update |
+| `648e650` | `0d7bba5` | st-deb5: Fall back to the newest served OSM extract and skip extracts not newer than the loaded version |
+| `669abdf` | `a7db581` | st-845d: Record the join-order diff, timings and walkthrough 51 |
+| `68febdd` | `34ef649` | st-bd54: Publish the site to S3 and CloudFront after each daily run |
+| `6d07069` | `07097cf` | story st-bd54: board update |
+| `6d070698ae23648d11606a09768134a4bd296800` | `07097cf350010152725d5622d2e9f62a526f6790` | story st-bd54: board update |
+| `6d09563` | `f6cf7cc` | st-3b92: tune the advisory data checks so they separate normal from odd dates |
+| `75ed2e2` | `112ace9` | story st-550e: board update |
+| `8009144` | `b74b328` | st-12b3: Finish the README for the public repo |
+| `85e85eb` | `ec32571` | story st-845d: board update |
+| `88f2cce` | `aaf6a8b` | story st-168e: board update |
+| `8bfc6c9` | `38038cd` | story st-694b: board update |
+| `8cc7c5c` | `aa3a510` | story st-ae73: board update |
+| `9170c77` | `324570a` | st-f0bf: Record the clean PostGIS restart on the 5a11dc5 ship |
+| `9c2631f` | `5201acd` | story st-f0bf: board update |
+| `b4332c4` | `3ff0f78` | story st-5b19: board update |
+| `b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3` | `3ff0f785c0d2cbcd071b455a82fb1d1f7a608a57` | story st-5b19: board update |
+| `c1e3c74` | `19fe8b3` | st-34c7: Record the hotspots conflict fix ship and the 2026-12-04 load |
+| `c238c99` | `67b0e72` | story st-1551: board update |
+| `c238c9939c5d` | `67b0e72413f5` | story st-1551: board update |
+| `c238c9939c5d918ade1321a5d7b5e4afb9b1b157` | `67b0e72413f5c8c1d20287cdae2f0704a7d3085c` | story st-1551: board update |
+| `ce2b40f` | `f6a270c` | story st-2bfd: board update |
+| `d6e082b` | `61455cc` | story st-e5b7: board update |
+| `d6e082b9440b2154df65beaea72d49f9d61b0503` | `61455ccbd4b7e9071da42a410e981d294ba4cd7c` | story st-e5b7: board update |
+| `d87ae8c` | `c03bfdf` | st-1950: Read the PostGIS data path from untracked host config |
+| `e8d95bb` | `49695b7` | story st-06f9: board update |
+| `e8d95bbe` | `49695b79` | story st-06f9: board update |
+| `e8d95bbe1883ee8d56f5e0a4d82e82fab1b736d8` | `49695b79f37310671ae6fa5daf94bd4e6b98d37c` | story st-06f9: board update |
+| `ec6ca54` | `5e37a6f` | story st-3b92: board update |
+| `ef87507` | `b36d176` | st-ae73: Record the OSM fallback ship to luminosity |
+| `fd323fa` | `6144305` | st-845d: Join mesh blocks after DISTINCT in the exposure building count |
+
+### Releases on luminosity
+
+- **Names.** The release directories and the images on luminosity stay named by the old shas. Nothing was changed there.
+- **Re-shipping.** `deploy/ship.sh` requires the sha to be on main, so the old shipped sha `b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3` (new id `3ff0f785c0d2cbcd071b455a82fb1d1f7a608a57`) cannot be shipped again by its old id.
+- **Next ship.** The next ship uses a new id from this map or a later commit.
+- **Rollback.** A rollback still uses `deploy/ship.sh`, as in walkthrough 24b, but with the new id of the target commit from the map above (the id that is on main now). It builds a new release directory under that id. Repointing `current` by hand is not enough on its own, because it does not reinstall the units or restart `fire-exposure.service`, so the running release would not change.
+
+### Old objects
+
+The old objects remain in the local object database, and the old main stays reachable through the reflog of main in the main checkout and through the bundle. The reflog copy lasts about 30 days by default, because the gc settings are unset, and after that auto gc can prune the unreachable commits. The bundle sits in the orchestrator scratchpad on lux, which a reboot of lux clears, so it is not durable as it stands. Jarrod should copy the bundle to a durable place outside the repo and check its sha256 against the value above, if he wants the old history kept past those 30 days. The home paths remain in the old objects until they are pruned or the bundle is deleted.
+
+### Acceptance criteria
+
+1. Jarrod's chosen approach is recorded in a story note before anything is rewritten: Met. The note of 2026-12-08 on st-5344 records option (a), the timing and the steps.
+2. The rewrite ran after an outside-the-repo backup, the identity scan of every commit is clean, `git merge-base --is-ancestor origin/main main` exits 0, and the new main tree equals the old one: Met. The bundle is `pre-rewrite-all.bundle`, the tree id is the same on both sides, and the only tree differences in earlier commits are the 36 path lines under `stories/`.
+3. This section records the rewrite, the date and the old-to-new id map for every quoted id: Met. Quoted ids in current docs are covered by the map and were not edited.
+4. `scripts/scan-history` also scans the added lines of every commit, with a test that pins it: Met. `scripts/scan-identity --history` is wired into `scripts/scan-history`, and `tests/test_scan_history.py` and `tests/test_scan_identity.py` pin it.
+5. The gates pass and `scripts/scan-identity` prints nothing: Met. The full pytest run gave 1496 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing, and `scripts/scan-history` exited 0 with all three summary lines clean.

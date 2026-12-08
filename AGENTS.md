@@ -35,6 +35,7 @@ Full text in `docs/decisions/`.
 - `uv run ruff format --check`
 - `uv run mypy`
 - `scripts/scan-identity`: identity scan; must print nothing.
+- `scripts/scan-identity --history`: identity scan of every commit's added lines and messages; must print nothing.
 - `scripts/db-up`: added by story S01; not present until that merges.
 - The two gates are `uv run pytest -q` and `uv run ruff check && uv run ruff format --check && uv run mypy`.
 
