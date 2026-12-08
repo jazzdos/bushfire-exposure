@@ -1012,3 +1012,94 @@ Nothing was shipped or run in this story. Jarrod chose this design on 2026-12-07
 3. The repair path, the retry window and Jarrod's approvals are recorded, and nothing was shipped, run or launched: Met.
 4. This entry exists, `docs/walkthroughs/62-hotspots-partition-failure.md` has the four H2 sections, `docs/walkthroughs/10-slice-replace.md` points to it, and `tests/test_hotspots_partition_failure_records.py` pins them, with no earlier section edited: Met.
 5. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1342 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
+
+## 2026-12-08 Hotspots conflict fix shipped and 2026-12-04 loaded
+
+Story st-34c7 is the follow-up to st-5b19, which fixed the loader in the repo but could not ship it, because `deploy/ship.sh` ships only commits on main. Jarrod approved shipping main once on 2026-12-07, inside 04:30Z to 15:00Z and with no run in progress. There was no manual partition run, no manual site run, and no hand S3 upload or invalidation. Segment A shipped on 2026-12-07. Segment B read the results after the 2026-12-08 daily tick, at 11:34Z to 11:35Z by the luminosity clock. No tracked code changed in this story. The shipped main carries the st-5b19 resolution rule for same-id hotspot rows and the st-550e Emergency WA notice on the site. Times are UTC by the luminosity clock.
+
+### Ship
+
+- **Sha.** `deploy/ship.sh` was run once for main `b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3`. The previous release was `6d070698ae23648d11606a09768134a4bd296800`, so `current` pointed at `releases/6d070698ae23648d11606a09768134a4bd296800` before and at `releases/b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3` after.
+- **Dry run.** `deploy/ship.sh --dry-run` for that sha exited 0 and printed 9 lines. Then one ship followed.
+- **Run.** It started at 2026-12-07T13:37:14Z, was backgrounded with nohup and exited 0. The output was 80 lines and ended with "no migrations to apply" and "CHECKPOINT". A scan of it for secret, password, key, dsn and home path found nothing. The build used cached layers and took 0.5 s.
+- **Rollback.** None was needed and none was run. The ship was not repeated.
+
+### Preflight
+
+- **Clock.** The luminosity clock read 13:37:00Z on 2026-12-07, inside 04:30Z to 15:00Z and outside the 01:50Z to 04:30Z and 15:20Z to 16:10Z no-action windows. It was rechecked at 13:37Z just before the start.
+- **Runs.** Dagster had 0 runs in progress. Runs by status were SUCCESS 466, FAILURE 9 and CANCELED 350.
+- **Tick margin.** The next schedule tick was `daily_refresh` at 2026-12-08T02:17Z, about 12 h 40 min after the start, so the 90 minute margin was clear.
+- **Timers.** The nearest fire-exposure timers were the backup at 15:30Z (about 113 minutes after the start) and logrotate at 13:00Z the next day. None was within 30 minutes. User timers that are not fire-exposure units were ignored, as in the st-2bfd and st-168e ships.
+- **Local main.** `git rev-parse main` printed the shipped sha, the ancestor check (`git merge-base --is-ancestor`) exited 0, and the working tree was clean.
+- **Before.** Postgis and code were healthy on `fire-exposure:6d070698ae23648d11606a09768134a4bd296800`. `fire-exposure.service` was active with NRestarts 0 and the location `fire_exposure` was LOADED.
+
+### Health after the ship
+
+- **Services.** The first healthy poll was at 13:37:59Z, 45 s after the start. Postgis was Up (healthy), code was Up (healthy), and dagster-webserver and dagster-daemon were Up. The end clock was 13:38:07Z, before 15:00Z.
+- **Release.** `current` pointed at `releases/b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3`. The code, dagster-webserver and dagster-daemon images were all `fire-exposure:b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3`, and `FIRE_EXPOSURE_GIT_SHA` in the code container was the same sha. Only that one variable was printed.
+- **Unit.** `fire-exposure.service` was active with NRestarts 0.
+- **Dagster.** The code location `fire_exposure` was LOADED and 0 runs were in progress at 13:38Z. `daily_refresh` was RUNNING (next 2026-12-08T02:17Z) and `osm_monthly` was RUNNING (next 2027-01-03T03:41Z). `sp_catchup` and `verify_dea_weekly` stayed STOPPED. The sensors `site_after_daily` and `run_failure_alert` were RUNNING. Schedules and sensors were unchanged and the run counts were unchanged at SUCCESS 466, FAILURE 9 and CANCELED 350.
+
+### The 2026-12-08 tick
+
+The segment B reading on 2026-12-08 at 11:34Z found the stack unchanged: the same release, all four services up, 0 runs in progress, the location LOADED, `daily_refresh` RUNNING (next 2026-12-09T02:17Z) and `site_after_daily` RUNNING. The ship was on 2026-12-07, so the 2026-12-08 tick ran the new code. Six runs carry the tag `fire_exposure/tick_date=2026-12-08`: five `daily_assets` partition runs and one `site_job` run. All six succeeded.
+
+| Partition | Status | Start | End |
+|---|---|---|---|
+| 2026-12-03 | SUCCESS | 02:17:08Z | 02:18:44Z |
+| 2026-12-04 | SUCCESS | 02:17:10Z | 02:18:44Z |
+| 2026-12-05 | SUCCESS | 02:18:49Z | 02:20:18Z |
+| 2026-12-06 | SUCCESS | 02:18:53Z | 02:20:22Z |
+| 2026-12-07 | SUCCESS | 02:20:26Z | 02:21:22Z |
+| site (`site_job`) | SUCCESS | 02:23:07Z | 02:23:18Z |
+
+- **The 2026-12-04 run.** Run `200b4139-d9b2-4595-bbdf-e524489acbda` was SUCCESS, from 02:17:10Z to 02:18:44Z. Its step `firms_raw` succeeded and fetched MODIS 1526 bytes, VIIRS_NOAA20 209676 bytes and VIIRS_NOAA21 145414 bytes. Its step `hotspots` succeeded and `exposure_daily` succeeded. Each daily run has 11 steps and all were SUCCESS, none skipped: `firms_raw`, `hotspots`, five hotspot checks, `exposure_daily` and three exposure checks.
+- **Totals.** At the end of the reading 0 runs were in progress. Runs by status were SUCCESS 472 (466 plus the 6 tick runs), FAILURE 9 and CANCELED 350. The FAILURE count did not change, so no tick run failed.
+
+### Conflicts resolved
+
+- **From `meta.run`.** For partition 2026-12-04 the `hotspots` step run (started 02:17:24Z, finished 02:17:27Z) stored these `loaded` counts: MODIS action created, row_count 16, conflicts_resolved 0, duplicates_collapsed 0. VIIRS_NOAA20 action created, row_count 2466, conflicts_resolved 2, duplicates_collapsed 0. VIIRS_NOAA21 action created, row_count 1716, conflicts_resolved 0, duplicates_collapsed 0.
+- **From Dagster.** The metadata of the `hotspots` asset in run `200b4139-d9b2-4595-bbdf-e524489acbda` holds the same `loaded` values and an empty `unlanded`. So conflicts_resolved 2 is the total, all in VIIRS_NOAA20, and it matches the two conflicts expected from the st-5b19 readings.
+- **WARNING lines.** The Dagster event log of the run (118 events) holds no message with the text conflict and no WARNING or ERROR event. The captured compute log for step `hotspots` was empty. The code container log for 02:17Z to 02:19Z, filtered on hotspot ids, holds the two WARNING lines, and they name the two ids from st-5b19:
+  - `02f31f308eabc918696743d05696ddf618c78ab2` appears twice with different values in: frp, bright_ti4, bright_ti5.
+  - `18edda615d590dd684363122d7109551bd3aa967` appears twice with different values in: frp, bright_ti4, bright_ti5.
+  - The info line read "VIIRS_NOAA20: created 2466 rows from VIIRS_NOAA20_NRT (0 duplicates collapsed, 2 conflicts resolved)". The lines for the other partitions in the same window show 0 conflicts resolved.
+
+### Loaded data for 2026-12-04
+
+- **Slices.** `core.hotspot_slice` for utc_date 2026-12-04 has three rows, all product NRT and all from the `hotspots` step run of the 2026-12-04 run:
+
+  | Sensor | Source | row_count | loaded_at |
+  |---|---|---|---|
+  | MODIS | MODIS_NRT | 16 | 2026-12-08 02:17:27Z |
+  | VIIRS_NOAA20 | VIIRS_NOAA20_NRT | 2466 | 2026-12-08 02:17:24Z |
+  | VIIRS_NOAA21 | VIIRS_NOAA21_NRT | 1716 | 2026-12-08 02:17:26Z |
+
+  The neighbour dates 2026-12-03 and 2026-12-05 to 2026-12-07 each have three slices as well.
+- **Hotspots.** `core.hotspot` for 2026-12-04 has MODIS 16, VIIRS_NOAA20 2466 and VIIRS_NOAA21 1716 rows, equal to the slice row counts.
+- **Exposure.** `mart.exposure_daily` for 2026-12-04 has 94 rows, with sum(buildings_exposed) 13192 and sum(hotspots) 949. The `exposure_daily` asset wrote 94 rows with building_version_id 2 and history_version_no 1, and unassigned_buildings_exposed was 0 for 1000, 5000 and 10000.
+- **Computed and current.** `mart.exposure_computed` has one row for 2026-12-04, filter_profile default and building_version_id 2. `mart.exposure_current` has 94 rows for 2026-12-04.
+
+### Site
+
+- **Run.** The sensor `site_after_daily` requested exactly one run with run key `site:2026-12-08`: run `1c99132a-4fe9-493b-b4b4-ace5ea4ac738`, job `site_job`, tagged `dagster/sensor_name=site_after_daily`. It was SUCCESS from 02:23:07Z to 02:23:18Z, after the last daily run of the tick ended at 02:21:22Z. Its step `site` succeeded.
+- **Materialization.** uploaded 8, unchanged 383, deleted 0 and latest_date 2026-12-07. The uploaded count is at least 1 because `index.html` changed with the notice.
+- **Sensor ticks.** Of the 200 most recent ticks, from 2026-12-07T18:57Z, the tick at 2026-12-08T02:23:00Z was SUCCESS and requested that run. The other 199 were SKIPPED with the reason "no daily tick has finished since the last site publish", and none had an error. The ticks at 11:33Z and the 11 before it were all SKIPPED. `site_after_daily` is RUNNING.
+- **CloudFront.** `https://dezbazxl8aqhc.cloudfront.net/index.html` returned `200`. It holds one element with `id="emergency-wa-notice"` and one link `https://www.emergency.wa.gov.au/` (www.emergency.wa.gov.au). The notice was there on the first read, so no polling was needed.
+- **Status.** `status.json` shows latest_date 2026-12-07, which is the tick date minus one day. Its `last_daily_run` has partition_date 2026-12-07, status succeeded, started 2026-12-08T02:21:06Z, finished 2026-12-08T02:21:10Z and failed_step null. `status.html` also holds one notice element.
+- **Direct S3.** The direct S3 `index.html` returned `403`. The bucket stays private.
+
+### Deviations and observations
+
+- Segment B read the stack at 11:34Z to 11:35Z on 2026-12-08, about nine hours after the 02:17Z tick, and the checks needed no polling. The readings were read-only and nothing was launched.
+- The 2026-12-04 partition was also covered by the 2026-12-09 tick. That is the second of the two ticks that the five-day lookback gives, and it is not needed now. The 2026-12-10 tick is the first that no longer covers 2026-12-04.
+- The Dagster event log and the compute log do not carry the WARNING lines. They are in the code container log only.
+- Otherwise there were no deviations. There was no manual partition run, no manual site run, no hand S3 upload or invalidation, and no change to a schedule or sensor. The ship was done once and not repeated.
+
+### Acceptance criteria
+
+1. Main was shipped once after a clean dry run, with the preflight and post-ship readings recorded: Met. The dry run exited 0, the ship exited 0 at 13:37:14Z on 2026-12-07 with no rollback, and the stack was healthy at the shipped sha by 13:37:59Z.
+2. After the first tick following the ship, the 2026-12-04 run is SUCCESS, the three slices exist, the exposure rows exist and the conflicts resolved count is recorded: Met. Run `200b4139-d9b2-4595-bbdf-e524489acbda` is SUCCESS, the three `core.hotspot_slice` rows exist, `mart.exposure_daily` has 94 rows, and conflicts_resolved 2 is recorded for VIIRS_NOAA20.
+3. The sensor-requested site run succeeded and the live `index.html` has the `emergency-wa-notice` element and the Emergency WA link: Met. Run `1c99132a-4fe9-493b-b4b4-ace5ea4ac738` (run key `site:2026-12-08`) is SUCCESS, and `index.html` has 1 notice element and the link.
+4. This section and walkthrough 63 exist and a test pins them, with no manual partition or site run and no hand S3 upload or invalidation: Met. The files are `docs/walkthroughs/63-hotspots-fix-shipped.md` and `tests/test_hotspots_fix_shipped_records.py`.
+5. The gates pass and `scripts/scan-identity` prints nothing: the full pytest run gave 1371 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` printed nothing: Met.
