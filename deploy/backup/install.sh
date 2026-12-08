@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the backup, restore-test and logrotate machinery on luminosity.
+# Install the backup, restore-test, logrotate and off-site sync machinery on
+# luminosity.
 #
 # Run as the login user from any checkout or release that contains deploy/.
 # Scripts are copied to stable paths under ~/.local/lib/fire-exposure/backup so
@@ -27,7 +28,8 @@ sed "s|@LOG_DIR@|$logs|g" "$deploy/logrotate/fire-exposure.conf" > "$conf/logrot
 for u in \
     fire-exposure-backup.service fire-exposure-backup.timer \
     fire-exposure-restore-test.service fire-exposure-restore-test.timer \
-    fire-exposure-logrotate.service fire-exposure-logrotate.timer; do
+    fire-exposure-logrotate.service fire-exposure-logrotate.timer \
+    fire-exposure-offsite.service fire-exposure-offsite.timer; do
     install -m 0644 "$deploy/systemd/$u" "$units/$u"
 done
 
@@ -35,5 +37,6 @@ systemctl --user daemon-reload
 systemctl --user enable --now \
     fire-exposure-backup.timer \
     fire-exposure-restore-test.timer \
-    fire-exposure-logrotate.timer
+    fire-exposure-logrotate.timer \
+    fire-exposure-offsite.timer
 echo "install: scripts in $lib, units in $units, timers enabled"

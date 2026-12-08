@@ -98,6 +98,15 @@ services:
       FIRE_EXPOSURE_SITE_BUCKET: jazzdos-fire-exposure-site
       FIRE_EXPOSURE_SITE_DISTRIBUTION_ID: EOI8ASOXCUZUN
       FIRE_EXPOSURE_SITE_REGION: ap-southeast-2
+      # The two backup key values are secrets from .env.tpl, the off-site
+      # uploader key, which can put and list only. Like the site key names
+      # they avoid the default AWS credential chain. The two
+      # FIRE_EXPOSURE_BACKUP_ literals are not secrets; the bucket name is
+      # already tracked in infra/variables.tf.
+      BACKUP_AWS_ACCESS_KEY_ID: ${BACKUP_AWS_ACCESS_KEY_ID}
+      BACKUP_AWS_SECRET_ACCESS_KEY: ${BACKUP_AWS_SECRET_ACCESS_KEY}
+      FIRE_EXPOSURE_BACKUP_BUCKET: jazzdos-fire-exposure-backup
+      FIRE_EXPOSURE_BACKUP_REGION: ap-southeast-2
     volumes:
       - *dagster-home
       - ./dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro

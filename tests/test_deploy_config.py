@@ -33,6 +33,8 @@ ENV_TPL: Final = ROOT / ".env.tpl"
 DB_UP: Final = ROOT / "scripts" / "db-up"
 SERVICE_UNIT: Final = DEPLOY / "systemd" / "fire-exposure.service"
 ALERT_UNIT: Final = DEPLOY / "systemd" / "fire-exposure-alert@.service"
+OFFSITE_UNIT: Final = DEPLOY / "systemd" / "fire-exposure-offsite.service"
+OFFSITE_TIMER: Final = DEPLOY / "systemd" / "fire-exposure-offsite.timer"
 SHIP: Final = DEPLOY / "ship.sh"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "24a-deploy-config.md"
 WALKTHROUGH_52: Final = ROOT / "docs" / "walkthroughs" / "52-postgis-clean-restart.md"
@@ -72,12 +74,20 @@ DUMMY_ENV: Final = {
     "DISCORD_WEBHOOK_URL": "https://discord.invalid/not-a-real-webhook",
     "SITE_AWS_ACCESS_KEY_ID": "not-a-real-key-id",
     "SITE_AWS_SECRET_ACCESS_KEY": "not-a-real-secret",
+    "BACKUP_AWS_ACCESS_KEY_ID": "not-a-real-backup-key-id",
+    "BACKUP_AWS_SECRET_ACCESS_KEY": "not-a-real-backup-secret",
 }
 
 # The site-uploader key reaches the code service under these names only. The
 # default AWS credential chain reads AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
 # and AWS_PROFILE, so none of them may appear in compose or .env.tpl.
 SITE_SECRETS: Final = ("SITE_AWS_ACCESS_KEY_ID", "SITE_AWS_SECRET_ACCESS_KEY")
+# The off-site uploader key follows the same rule under BACKUP_AWS_ names.
+BACKUP_SECRETS: Final = ("BACKUP_AWS_ACCESS_KEY_ID", "BACKUP_AWS_SECRET_ACCESS_KEY")
+BACKUP_LITERALS: Final = {
+    "FIRE_EXPOSURE_BACKUP_BUCKET": "jazzdos-fire-exposure-backup",
+    "FIRE_EXPOSURE_BACKUP_REGION": "ap-southeast-2",
+}
 SITE_LITERALS: Final = {
     "FIRE_EXPOSURE_SITE_BUCKET": "jazzdos-fire-exposure-site",
     "FIRE_EXPOSURE_SITE_DISTRIBUTION_ID": "EOI8ASOXCUZUN",
@@ -305,6 +315,33 @@ def test_only_the_code_service_sees_the_site_key_and_bucket(name: str) -> None:
         assert "FIRE_EXPOSURE_SITE" not in variable
 
 
+def test_code_service_gets_the_backup_key_as_backup_prefixed_secrets() -> None:
+    environment = _services()["code"]["environment"]
+    for variable in BACKUP_SECRETS:
+        assert environment[variable] == "${" + variable + "}"
+
+
+def test_code_service_gets_the_backup_bucket_literals() -> None:
+    environment = _services()["code"]["environment"]
+    for variable, value in BACKUP_LITERALS.items():
+        assert environment[variable] == value
+
+
+@pytest.mark.parametrize("name", ["postgis", "dagster-webserver", "dagster-daemon"])
+def test_only_the_code_service_sees_the_backup_key_and_bucket(name: str) -> None:
+    environment = _services()[name]["environment"]
+    for variable in environment:
+        assert "BACKUP_AWS" not in variable
+        assert "FIRE_EXPOSURE_BACKUP" not in variable
+
+
+def test_backup_aws_names_in_compose_and_env_tpl_are_exactly_the_two_secrets() -> None:
+    pattern = re.compile(r"BACKUP_AWS[A-Z0-9_]*")
+    for path in (COMPOSE, ENV_TPL):
+        found = set(pattern.findall(path.read_text(encoding="utf-8")))
+        assert found == set(BACKUP_SECRETS), path.name
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -312,10 +349,9 @@ def test_only_the_code_service_sees_the_site_key_and_bucket(name: str) -> None:
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",
         "AWS_PROFILE",
-        "BACKUP_AWS",
     ],
 )
-def test_no_default_chain_or_backup_aws_name_in_compose_or_env_tpl(
+def test_no_default_chain_aws_name_in_compose_or_env_tpl(
     name: str,
 ) -> None:
     pattern = re.compile(r"(?<![A-Z0-9_])" + name)
@@ -424,6 +460,8 @@ def test_env_tpl_names_each_secret_in_the_fire_exposure_item() -> None:
             "FIRE_EXPOSURE_BIND_ADDR",
             "SITE_AWS_ACCESS_KEY_ID",
             "SITE_AWS_SECRET_ACCESS_KEY",
+            "BACKUP_AWS_ACCESS_KEY_ID",
+            "BACKUP_AWS_SECRET_ACCESS_KEY",
         )
     }
 
@@ -436,8 +474,8 @@ def test_compose_does_not_name_the_retired_heartbeat_variable() -> None:
     assert RETIRED_HEARTBEAT_VARIABLE not in COMPOSE.read_text(encoding="utf-8")
 
 
-def test_env_tpl_has_exactly_six_op_references() -> None:
-    assert ENV_TPL.read_text(encoding="utf-8").count("op://") == 6
+def test_env_tpl_has_exactly_eight_op_references() -> None:
+    assert ENV_TPL.read_text(encoding="utf-8").count("op://") == 8
 
 
 # ------------------------------------------------- docker compose config
@@ -629,6 +667,39 @@ def test_service_unit_runs_compose_up_under_op_from_the_current_release() -> Non
         assert f"{variable}=" in exec_start
     assert "$$CREDENTIALS_DIRECTORY/op-service-account-token" in exec_start
     assert "%h/.local/bin" in service["Environment"][0]
+
+
+def test_offsite_unit_alerts_on_failure_and_runs_oneshot() -> None:
+    unit = _unit(OFFSITE_UNIT)
+    assert unit["Unit"]["OnFailure"] == ["fire-exposure-alert@%n.service"]
+    assert unit["Service"]["Type"] == ["oneshot"]
+
+
+def test_offsite_unit_shares_the_stack_unit_directory_env_and_credential() -> None:
+    stack = _unit(SERVICE_UNIT)["Service"]
+    offsite = _unit(OFFSITE_UNIT)["Service"]
+    for key in ("WorkingDirectory", "EnvironmentFile", "LoadCredential"):
+        assert offsite[key] == stack[key], key
+    assert offsite["TimeoutStartSec"] == ["1h"]
+
+
+def test_offsite_unit_runs_the_sync_in_the_code_container_under_op() -> None:
+    [exec_start] = _unit(OFFSITE_UNIT)["Service"]["ExecStart"]
+    assert (
+        "op run --env-file .env.tpl -- "
+        "docker compose -p fire-exposure -f deploy/compose.yaml "
+        "exec -T code fire-exposure offsite-sync"
+    ) in exec_start
+    for variable in ("FIRE_EXPOSURE_RELEASE", "FIRE_EXPOSURE_UID", "FIRE_EXPOSURE_GID"):
+        assert f"{variable}=" in exec_start
+    assert "$$CREDENTIALS_DIRECTORY/op-service-account-token" in exec_start
+
+
+def test_offsite_timer_runs_weekly_on_sunday_and_is_persistent() -> None:
+    timer = _unit(OFFSITE_TIMER)
+    assert timer["Timer"]["OnCalendar"] == ["Sun *-*-* 05:11:00 UTC"]
+    assert timer["Timer"]["Persistent"] == ["true"]
+    assert timer["Install"]["WantedBy"] == ["timers.target"]
 
 
 def test_alert_unit_posts_to_discord_without_alerting_on_itself() -> None:

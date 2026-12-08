@@ -103,6 +103,10 @@ class BotoStore:
             CacheControl=cache_control,
         )
 
+    def upload_file(self, bucket: str, key: str, path: Path) -> None:
+        with path.open("rb") as handle:
+            self._s3.put_object(Bucket=bucket, Key=key, Body=handle)
+
     def delete_objects(self, bucket: str, keys: Sequence[str]) -> None:
         for start in range(0, len(keys), DELETE_BATCH):
             batch = keys[start : start + DELETE_BATCH]
