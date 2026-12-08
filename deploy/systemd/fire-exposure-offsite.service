@@ -1,0 +1,20 @@
+[Unit]
+Description=Copy the newest fire-exposure dump and raw FIRMS files off-site
+OnFailure=fire-exposure-alert@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projects/fire-exposure/current
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Untracked host config, as in fire-exposure.service. No leading '-', so a
+# missing file fails the start.
+EnvironmentFile=%h/.config/fire-exposure/host.env
+LoadCredential=op-service-account-token:%h/.config/credstore/op-service-account-token
+TimeoutStartSec=1h
+# op run is required: compose interpolation of FIRE_EXPOSURE_BIND_ADDR has a
+# ':?' guard, and the BACKUP_AWS_ keys come from .env.tpl.
+ExecStart=/bin/sh -ec 'OP_SERVICE_ACCOUNT_TOKEN="$$(cat "$$CREDENTIALS_DIRECTORY/op-service-account-token")"; \
+    FIRE_EXPOSURE_RELEASE="$$(basename "$$(pwd -P)")"; \
+    FIRE_EXPOSURE_UID="$$(id -u)"; FIRE_EXPOSURE_GID="$$(id -g)"; \
+    export OP_SERVICE_ACCOUNT_TOKEN FIRE_EXPOSURE_RELEASE FIRE_EXPOSURE_UID FIRE_EXPOSURE_GID; \
+    exec op run --env-file .env.tpl -- docker compose -p fire-exposure -f deploy/compose.yaml exec -T code fire-exposure offsite-sync'

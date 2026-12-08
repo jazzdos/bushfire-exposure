@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from botocore.stub import Stubber
+from botocore.stub import ANY, Stubber
 
 from fire_exposure import s3
 from fire_exposure.s3 import (
@@ -371,3 +371,16 @@ def test_botostore_create_invalidation_request_body() -> None:
     )
     invalidate(store, "DIST123", caller_reference="ref-1")
     cf_stub.assert_no_pending_responses()
+
+
+def test_botostore_upload_file_streams_the_file_with_one_put(tmp_path: Path) -> None:
+    store, s3_stub, _ = real_store()
+    path = tmp_path / "a.csv"
+    path.write_text("a,b\n1,2\n")
+    s3_stub.add_response(
+        "put_object",
+        {},
+        {"Bucket": BUCKET, "Key": "raw/firms/a.csv", "Body": ANY},
+    )
+    store.upload_file(BUCKET, "raw/firms/a.csv", path)
+    s3_stub.assert_no_pending_responses()

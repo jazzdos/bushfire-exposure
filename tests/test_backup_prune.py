@@ -209,6 +209,8 @@ UNITS: Final = (
     "fire-exposure-restore-test.timer",
     "fire-exposure-logrotate.service",
     "fire-exposure-logrotate.timer",
+    "fire-exposure-offsite.service",
+    "fire-exposure-offsite.timer",
 )
 TIMERS: Final = tuple(u for u in UNITS if u.endswith(".timer"))
 ALERT: Final = "fire-exposure-alert@%n.service"
@@ -697,7 +699,7 @@ def _unit_files() -> list[Path]:
     return [UNIT_SRC / u for u in UNITS]
 
 
-def test_all_six_units_exist() -> None:
+def test_all_eight_units_exist() -> None:
     for unit in _unit_files():
         assert unit.is_file(), unit
 
@@ -721,6 +723,21 @@ def test_logrotate_timer_is_daily_and_persistent() -> None:
     assert timer["Timer"]["OnCalendar"] == "daily"
     assert timer["Timer"]["Persistent"] == "true"
     assert timer["Install"]["WantedBy"] == "timers.target"
+
+
+def test_offsite_timer_is_weekly_on_sunday_and_persistent() -> None:
+    timer = _parse_unit(UNIT_SRC / "fire-exposure-offsite.timer")
+    assert timer["Timer"]["OnCalendar"] == "Sun *-*-* 05:11:00 UTC"
+    assert timer["Timer"]["Persistent"] == "true"
+    assert timer["Install"]["WantedBy"] == "timers.target"
+
+
+def test_offsite_service_alerts_on_failure_and_runs_oneshot() -> None:
+    # Its ExecStart runs under /bin/sh with no %h specifier, so it is not in
+    # the parametrized test below.
+    unit = _parse_unit(UNIT_SRC / "fire-exposure-offsite.service")
+    assert unit["Unit"]["OnFailure"] == ALERT
+    assert unit["Service"]["Type"] == "oneshot"
 
 
 @pytest.mark.parametrize("stem", ["backup", "restore-test", "logrotate"])
@@ -879,13 +896,14 @@ def test_install_places_scripts_units_and_rendered_logrotate_config(
     assert f"{h.home}/logs/fire-exposure/*.log {{" in rendered
 
 
-def test_install_reloads_and_enables_only_the_three_timers(h: Harness) -> None:
+def test_install_reloads_and_enables_only_the_four_timers(h: Harness) -> None:
     assert install(h).returncode == 0
     calls = h.log("systemctl.log")
     assert calls == [
         "--user daemon-reload",
         "--user enable --now fire-exposure-backup.timer "
-        "fire-exposure-restore-test.timer fire-exposure-logrotate.timer",
+        "fire-exposure-restore-test.timer fire-exposure-logrotate.timer "
+        "fire-exposure-offsite.timer",
     ]
     assert not any("fire-exposure.service" in c for c in calls)
 

@@ -1213,3 +1213,41 @@ The old objects remain in the local object database, and the old main stays reac
 3. This section records the rewrite, the date and the old-to-new id map for every quoted id: Met. Quoted ids in current docs are covered by the map and were not edited.
 4. `scripts/scan-history` also scans the added lines of every commit, with a test that pins it: Met. `scripts/scan-identity --history` is wired into `scripts/scan-history`, and `tests/test_scan_history.py` and `tests/test_scan_identity.py` pin it.
 5. The gates pass and `scripts/scan-identity` prints nothing: Met. The full pytest run gave 1496 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing, and `scripts/scan-history` exited 0 with all three summary lines clean.
+
+## 2026-12-08 Off-site sync added, not yet shipped
+
+Story st-6e43 adds a weekly off-site copy of the newest `pg_dump` and every raw FIRMS file to the private versioned bucket `jazzdos-fire-exposure-backup` in ap-southeast-2. The code, tests, deploy files and records merge to main with this story. Nothing was shipped to luminosity and nothing was run against the real bucket, so this section claims no run results.
+
+### What landed in the code
+
+- **Command.** `fire-exposure offsite-sync [--dry-run]` in `src/fire_exposure/cli/offsite.py`, backed by `src/fire_exposure/offsite.py`. It copies every file under the `firms_*` raw datasets, plus the newest nightly dump and its `.counts` sidecar. The key is the path relative to the data root. Presence is checked by key only, so a key already in the bucket is never uploaded again, and nothing is ever deleted. With no dump it syncs the raw files, then exits 1 so the alert unit fires.
+- **Keys.** `.env.tpl` now references `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY`, the fields of the backup uploader already in the 1Password item `fire-exposure` in vault `luminosity`. The compose `code` service passes both.
+- **Timer.** `deploy/systemd/fire-exposure-offsite.service` and `.timer` run the command weekly, `Sun *-*-* 05:11:00 UTC`, through `docker compose -p fire-exposure exec -T code`, with `OnFailure=fire-exposure-alert@%n.service`. `deploy/backup/install.sh` now installs and enables the pair.
+
+### Deviation: bucket name and region are literals
+
+The story text had the bucket name and region as `op://` references. They are literals in `deploy/compose.yaml` (`FIRE_EXPOSURE_BACKUP_BUCKET` and `FIRE_EXPOSURE_BACKUP_REGION`), as for the site. If an `op://` reference named a field that does not exist, `op run` would fail for the whole stack and for the Discord alert unit. The bucket name is already tracked in `infra/variables.tf`, so it is not a secret.
+
+### Split to a follow-up story
+
+The luminosity part moves to a follow-up story that the orchestrator files: ship, `deploy/backup/install.sh`, the first sync, the object count, the timer listing and the restore comparison. The reason is that `deploy/ship.sh` ships only commits on main, so none of it can happen before this story merges. The acceptance criterion that needs a run on luminosity moves with it.
+
+### Restore credential gap
+
+The backup uploader policy in `infra/iam.tf` allows only `s3:PutObject` and `s3:ListBucket`. It has no `s3:GetObject`, so it cannot download, and it was not widened. Restoring from the bucket needs a credential that can read it. The options for Jarrod:
+
+- **(A)** Use the existing operator AWS profile on lux, the one used for H4, for a one-off read-only download of the dump and its `.counts` sidecar. Then run `restore-test.sh <dump>` on luminosity against the downloaded dump.
+- **(B)** Add a read-only policy and key by hand, as a new human step.
+- **(C)** Compare only the object sizes from a listing. This does not restore anything and does not meet the story.
+
+No key was created and no policy was changed.
+
+### What the follow-up will record
+
+- The first-run object count in the bucket, against the file count from `fire-exposure offsite-sync --dry-run` before the run.
+- The output of `systemctl --user list-timers` showing `fire-exposure-offsite.timer`.
+- The restore comparison: the dump restored from the bucket and its `.counts` sidecar checked by `restore-test.sh`.
+
+### Standards inventory
+
+The inventory change is the patch `docs/handoffs/2026-12-standards-inventory-offsite.patch`. Jarrod applies it at merge with `git am -3`. Nothing in `~/Documents/standards` was changed.
