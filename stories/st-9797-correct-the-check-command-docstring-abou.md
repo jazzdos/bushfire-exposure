@@ -5,7 +5,7 @@ type: chore
 priority: P3
 depends_on: []
 discovered_from: st-204e
-touches: [src/fire_exposure/cli/check.py]
+touches: [AGENTS.md, docs/architecture.md, docs/runbooks/alerts.md, docs/runbooks/failed-partition.md, docs/runbooks/move-data-dir.md, docs/runbooks/restore-local.md, docs/runbooks/restore-offsite.md, docs/runbooks/rollback.md, docs/runbooks/rotate-key.md, docs/runbooks/ship.md, docs/walkthroughs/19-checks.md, docs/walkthroughs/67-runbooks.md, src/fire_exposure/checks.py, src/fire_exposure/cli/check.py, stories/st-6ad4-write-the-eight-operator-runbooks-and-th.md, stories/st-9797-correct-the-check-command-docstring-abou.md, stories/st-fbdf-establish-and-record-the-disaster-restor.md, tests/test_architecture_doc.py, tests/test_runbooks.py]
 exclusive: false
 created: 2026-12-09
 updated: 2026-12-09

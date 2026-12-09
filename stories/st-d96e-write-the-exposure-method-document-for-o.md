@@ -28,3 +28,36 @@ H2 sections in order: Summary, Inputs, Distance bands and buffers, Mesh blocks t
 - [ ] `docs/method.md` links `docs/architecture.md` and ADRs 0003 and 0004; the test asserts the links resolve.
 - [ ] `docs/walkthroughs/69-method.md` has the four walkthrough H2 headings.
 - [ ] No em dash in the new files; `scripts/scan-identity` and `scripts/scan-identity --history` print nothing; `uv run pytest -q` and the lint gate pass.
+
+## Implementation Plan
+
+## Verified against the worktree (2026-12-10)
+
+Prerequisites are present: `docs/architecture.md`, `tests/test_architecture_doc.py` (exports `relation_names`, `github_slug`, `sections`, `token`), `tests/test_runbooks.py` (exports `h2_sections`, `heading_slugs`, `links`, `resolve`, `code_texts`, `check_style`, `ops_log_slugs`), ADRs 0003 to 0009, `docs/research/` (four notes), and the design doc. Walkthroughs 66, 67 and 70 exist, so 69 is free. Sources read: `exposure.py`, `sql/transforms/exposure_daily.sql` and `static_heat_cells.sql`, `heat_mask.py`, `catchup.py`, `profiles.toml`, `areas.toml`, migrations 0001 to 3801, `publish/site.py`, `publish/sql/*.sql`, design section 6 and the data-model table in section 5.
+
+Differences found between the story text and the code (go in the walkthrough, none is fixed here):
+1. The story says "the `default` profile radii". In `src/fire_exposure/profiles.toml` the radii are the top-level key `radii_m = [1000, 5000, 10000]`, shared by every profile. `[profiles.default]` has no radii key. The test reads `load_config().radii_m`, which is the same list.
+2. ADR 0003 says registering SRID 9473 in `spatial_ref_sys` is "pending an open question on story st-c012". `src/fire_exposure/sql/migrations/0001_base.sql` inserts the row and raises if it is missing. The code wins; method.md follows the migration.
+3. The comment in `1601_exposure_mart.sql` says `ref.static_heat_source` "is filled by S28 and empty until then" and that a row needs one exposed building. The 1701 migration and the code supersede both; method.md follows the code.
+4. The site publishes `mart.exposure_current` (`src/fire_exposure/publish/sql/exposure_rows.sql`), the current answer per date. No published file carries first-reported figures; `mart.exposure_first_reported` and `mart.exposure_latest` are database views only. This is a description, not a defect.
+5. To verify and report if true (finding for a separate story, not a fix): `ref.mesh_block.poa_code_2021` can be a non-spatial code such as 9797 with no row in `ref.postal_area`; such rows would reach `mart.exposure_daily` and the CSV but have no polygon in the GeoJSON. Check `src/fire_exposure/publish/sql/poa_features.sql` and `src/fire_exposure/load/abs.py` before stating it; if it holds, record it under Known limits and in the walkthrough as a finding.
+
+## Steps
+
+### Batch 1, test first (TDD)
+
+1. Create `tests/test_method_doc.py`. No database, pure functions that take text and return failure lists, plus mutation tests, in the style of `tests/test_runbooks.py`. It imports `relation_names` from `test_architecture_doc` and `check_style`, `code_texts`, `h2_sections`, `heading_slugs`, `links`, `resolve` from `test_runbooks`, `load_config` from `fire_exposure.exposure`, `CELL_SIZE_M`, `WINDOW_DAYS`, `load_heat_mask_config` from `fire_exposure.heat_mask`, and `LAYOUT_FILES` from `fire_exposure.publish.site`. It must fail now because `docs/method.md` does not exist. What each test proves:
+   - headings: `docs/method.md` has exactly the nine H2 headings in order (swap, missing and extra heading samples fail).
+   - relations: every `meta|core|ref|mart` `schema.name` token in the doc is in `relation_names()` (created by a migration); a misspelt name fails and is named in the message.
+   - numbers: bullets of the form `- \`key\` = value` in named sections equal the config. Distance bands and buffers: `radii_m` equals `load_config().radii_m` and `srid` equals 9473. Inputs: `viirs_confidence`, `modis_min_confidence_pct` and `sp_excluded_types` equal the `default` profile. Static heat-source mask: `min_days` and `min_months` equal `load_heat_mask_config()`, `window_days` equals `WINDOW_DAYS`, `cell_size_m` equals `CELL_SIZE_M`. Each of those sections also cites `src/fire_exposure/profiles.toml` (the mask section also `src/fire_exposure/heat_mask.py`).
+   - links: every relative link resolves to an existing file and, where it has a fragment, to an existing heading slug in that file; the doc links `architecture.md`, `decisions/0003-epsg-9473-for-storage-and-distance.md` and `decisions/0004-publish-per-postcode-aggregates-only.md`.
+   - paths: every backticked repo path starting `src/`, `docs/`, `tests/`, `deploy/` or `scripts/` exists (a `*` is expanded with glob).
+   - lineage: the Lineage section names every `data/` file in `LAYOUT_FILES` plus `data/history/`, and the tables `mart.exposure_current`, `mart.exposure_daily`, `core.hotspot`, `core.hotspot_slice`, `ref.building`, `ref.building_version`, `ref.mesh_block`, `ref.postal_area` and `ref.static_heat_source`.
+   - style: `check_style` is empty for the doc and for the walkthrough (no em dash, IP other than 127.0.0.1, 12-digit number, home path or email); the walkthrough `docs/walkthroughs/69-method.md` has the four H2 headings in order.
+   - mutation samples are derived from the real doc by `str.replace` or built from string fragments at runtime, never written literally.
+
+### Batch 2, documents
+
+2. Write `docs/method.md` with an H1 and the nine H2 headings in order (Summary, Inputs, Distance bands and buffers, Mesh blocks to postcodes, Buildings and dwellings, Static heat-source mask, Reported and final figures, Lineage, Known limits). Facts come from the code; each number is quoted from the config and the section cites the path. Links go to `architecture.md`, ADRs 0003 to 0006 (0005 pair form, 0006 same-id conflicts), ADR 0004 and the `docs/research/` notes.
+3. Write `docs/walkthroughs/69-method.md` (H1 `# 69 Method`, then What changed, Why, How to check, Likely questions) with the disagreement list above and any finding from item 5.
+4. Run `uv run pytest -q tests/test_method_doc.py`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `scripts/scan-identity` and `scripts/scan-identity --history`. The orchestrator runs the full gates once at the end and commits. No `README.md`, `docs/architecture.md`, `AGENTS.md` or source change; no luminosity contact; no pipeline command against a live database.
