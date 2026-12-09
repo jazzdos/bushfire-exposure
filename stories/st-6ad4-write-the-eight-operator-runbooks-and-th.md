@@ -5,7 +5,7 @@ type: chore
 epic: st-7287
 priority: P2
 depends_on: [st-204e]
-touches: [docs/runbooks/**, tests/test_runbooks.py, docs/architecture.md, AGENTS.md, docs/walkthroughs/67-runbooks.md]
+touches: [AGENTS.md, docs/architecture.md, docs/runbooks/alerts.md, docs/runbooks/failed-partition.md, docs/runbooks/move-data-dir.md, docs/runbooks/restore-local.md, docs/runbooks/restore-offsite.md, docs/runbooks/rollback.md, docs/runbooks/rotate-key.md, docs/runbooks/ship.md, docs/walkthroughs/67-runbooks.md, stories/st-6ad4-write-the-eight-operator-runbooks-and-th.md, tests/test_architecture_doc.py, tests/test_runbooks.py]
 exclusive: false
 created: 2026-12-09
 updated: 2026-12-09
@@ -89,3 +89,8 @@ Test-first. Batch 1 writes `tests/test_runbooks.py` and proves it fails for the 
 ## Implementation Notes
 
 - 2026-12-09T18:27:43.833Z: Lease heartbeat: st-6ad4 work running in the orchestrator session.
+- 2026-12-09T19:07:44.470Z: Lease heartbeat: st-6ad4 work running in the orchestrator session.
+- 2026-12-09T19:47:44.980Z: Lease heartbeat: st-6ad4 work running in the orchestrator session.
+- 2026-12-09T20:25:17.243Z: Committed 8a1d926 on story/st-6ad4 (one commit; build agents had committed 337748d and 8906aed against the never-commit rule, both folded in by soft reset). Build verification: pytest 1683 passed, 1 skipped, 3 deselected; ruff, format and mypy clean. Filed st-fbdf for the live-database restore gap. Walkthrough 67 lists six disagreements, including the rollback procedure (repoint current vs ship.sh) for the walkthrough with Jarrod.
+- 2026-12-09T20:27:46.135Z: Lease heartbeat: st-6ad4 work running in the orchestrator session.
+- 2026-12-09T21:07:46.767Z: Lease heartbeat: st-6ad4 work running in the orchestrator session.
