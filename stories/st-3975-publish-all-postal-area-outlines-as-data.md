@@ -70,3 +70,7 @@ Steps (TDD, one batch):
 7. Gate: `uv run pytest -q` (db tests need the repo's usual db DSN setup; if the DB is unavailable, report which tests were skipped), `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy` (whatever the repo's lint gate in pyproject.toml/story config lists). Commit.
 
 8. Acceptance item 4 (serve from luminosity with 385 features) is an operational check after ship; it is not part of the code task. After the ship, verify with `curl -s <public-site>/data/postal_areas.geojson | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["features"]))'` against the `ref.postal_area` count.
+
+## Implementation Notes
+
+- 2026-12-09T16:05:38.916Z: 2026-12-10: the code merged to main as 073df68 (merge of 3907c32) after both gates passed at 2026-12-09T16:04:47Z (evidence/st-3975). The final in-progress to done transition failed with 'illegal transition todo → done' because the claim lease expired while the gates waited about 2.5 h for the gate lock and then ran under heavy load, and the story was reset to todo. Re-claimed and closed with --allow-empty to make the board match main; no new code.
