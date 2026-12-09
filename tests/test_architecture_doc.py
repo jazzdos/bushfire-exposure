@@ -51,6 +51,7 @@ HEADINGS: Final = (
     "Alerts and publishing",
     "Infra",
     "Rules",
+    "Runbooks",
 )
 EM_DASH: Final = "\N{EM DASH}"
 

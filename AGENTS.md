@@ -10,6 +10,19 @@ figures. The spec is `docs/plans/2026-11-20-bushfire-exposure-design.md`.
 
 `docs/architecture.md` describes what the repo runs now: the services, Dagster definitions, host timers, database, command line, paths, backups, alerts and infra.
 
+## Runbooks
+
+Procedures for operating the deployment, in `docs/runbooks/`. Each has When to use, Before you start, Steps, Check it worked, Undo and Last exercised.
+
+- [ship](docs/runbooks/ship.md): Ship a commit on main to luminosity with the ship script.
+- [rollback](docs/runbooks/rollback.md): Run an earlier release again when the stack is unhealthy after a ship.
+- [restore-local](docs/runbooks/restore-local.md): Check a local dump with the restore test, or restore the live database from it.
+- [restore-offsite](docs/runbooks/restore-offsite.md): Download a dump from the off-site bucket and restore it into a scratch database.
+- [failed-partition](docs/runbooks/failed-partition.md): Diagnose and repair a failed daily partition.
+- [move-data-dir](docs/runbooks/move-data-dir.md): Move the PostGIS data directory to another path or disk.
+- [rotate-key](docs/runbooks/rotate-key.md): Rotate an AWS uploader access key or the FIRMS MAP_KEY.
+- [alerts](docs/runbooks/alerts.md): Triage a Discord alert and tell the two alert paths apart.
+
 ## Locked decisions
 
 Full text in `docs/decisions/`.

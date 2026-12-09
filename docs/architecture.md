@@ -293,3 +293,16 @@ These are confirmed in `AGENTS.md`, `deploy/ship.sh` or `docs/ops-log.md`.
 - Reach luminosity with `ssh luminosity` and quote the remote command. The Dagster UI binds the tailnet address, so it is unreachable when Tailscale is down, including through the LAN name `luminosity.local`.
 - Never interrupt jobs on susanna, and never modify the archived Bushfire folder or env-health.
 - Changes to the standards repo are never committed by a worker; a story writes a patch to `docs/handoffs/`.
+
+## Runbooks
+
+The procedures live in `docs/runbooks/`, and each has the sections When to use, Before you start, Steps, Check it worked, Undo and Last exercised.
+
+- [ship](runbooks/ship.md): Ship a commit on main to luminosity with the ship script.
+- [rollback](runbooks/rollback.md): Run an earlier release again when the stack is unhealthy after a ship.
+- [restore-local](runbooks/restore-local.md): Check a local dump with the restore test, or restore the live database from it.
+- [restore-offsite](runbooks/restore-offsite.md): Download a dump from the off-site bucket and restore it into a scratch database.
+- [failed-partition](runbooks/failed-partition.md): Diagnose and repair a failed daily partition.
+- [move-data-dir](runbooks/move-data-dir.md): Move the PostGIS data directory to another path or disk.
+- [rotate-key](runbooks/rotate-key.md): Rotate an AWS uploader access key or the FIRMS MAP_KEY.
+- [alerts](runbooks/alerts.md): Triage a Discord alert and tell the two alert paths apart.
