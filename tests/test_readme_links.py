@@ -161,7 +161,10 @@ def test_readme_is_identity_safe() -> None:
 
 
 def test_links_to_all_four_adrs() -> None:
-    adrs = sorted(path.name for path in (ROOT / "docs" / "decisions").glob("0*.md"))
+    # The README gains the later ADRs in story D6, which widens this test.
+    adrs = sorted(
+        path.name for path in (ROOT / "docs" / "decisions").glob("000[1-4]-*.md")
+    )
     assert len(adrs) == 4
     text = _readme_text()
     missing = [name for name in adrs if name not in text]
