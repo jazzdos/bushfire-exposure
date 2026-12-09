@@ -172,6 +172,7 @@ def test_unexpected_path_raises_before_any_modification(site: Path) -> None:
         ("data/exposure_latest.csv", "text/csv; charset=utf-8", "public, max-age=60"),
         ("data/exposure_latest.geojson", "application/geo+json", "public, max-age=60"),
         ("data/buffers_latest.geojson", "application/geo+json", "public, max-age=60"),
+        ("data/postal_areas.geojson", "application/geo+json", "public, max-age=60"),
         (
             "data/history/2026-12-01.csv",
             "text/csv; charset=utf-8",
@@ -205,7 +206,15 @@ def test_cache_control_unexpected_path_raises() -> None:
         cache_control_for("misc/index.html")
 
 
-def test_invalidate_passes_exactly_the_three_paths() -> None:
+EXPECTED_INVALIDATION_PATHS = (
+    "/index.html",
+    "/status.*",
+    "/data/*_latest.*",
+    "/data/postal_areas.geojson",
+)
+
+
+def test_invalidate_passes_exactly_the_four_paths() -> None:
     store = FakeStore()
     invalidate(store, "DIST123", caller_reference="ref-1")
     assert store.calls == [
@@ -213,12 +222,12 @@ def test_invalidate_passes_exactly_the_three_paths() -> None:
             "invalidate",
             (
                 "DIST123",
-                ("/index.html", "/status.*", "/data/*_latest.*"),
+                EXPECTED_INVALIDATION_PATHS,
                 "ref-1",
             ),
         )
     ]
-    assert INVALIDATION_PATHS == ("/index.html", "/status.*", "/data/*_latest.*")
+    assert INVALIDATION_PATHS == EXPECTED_INVALIDATION_PATHS
 
 
 class RecordingSession:
@@ -362,8 +371,8 @@ def test_botostore_create_invalidation_request_body() -> None:
             "DistributionId": "DIST123",
             "InvalidationBatch": {
                 "Paths": {
-                    "Quantity": 3,
-                    "Items": ["/index.html", "/status.*", "/data/*_latest.*"],
+                    "Quantity": 4,
+                    "Items": list(EXPECTED_INVALIDATION_PATHS),
                 },
                 "CallerReference": "ref-1",
             },

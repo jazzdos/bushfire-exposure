@@ -10,7 +10,7 @@ New files:
 - `src/fire_exposure/publish/queries.py` holds the read-only transaction and the typed `Snapshot` of everything the files need.
 - `src/fire_exposure/publish/render.py` turns a `Snapshot` into bytes: the CSV and GeoJSON files, `status.json`, and the two pages from the templates.
 - `src/fire_exposure/publish/site.py` holds the layout constants, `build_site`, `build_files`, `check_target`, `write_site` and `publish`.
-- `src/fire_exposure/publish/sql/` holds the SQL: `exposure_rows.sql`, `poa_features.sql`, `buffers.sql`, `hotspots.sql`, `last_daily_run.sql` and `verify_latest.sql`.
+- `src/fire_exposure/publish/sql/` holds the SQL: `exposure_rows.sql`, `poa_features.sql`, `postal_areas.sql`, `buffers.sql`, `hotspots.sql`, `last_daily_run.sql` and `verify_latest.sql`.
 - `src/fire_exposure/publish/templates/` holds `index.html` and `status.html`.
 - `src/fire_exposure/cli/publish.py` adds the command with `--out` (required) and `--dsn` (or `FIRE_EXPOSURE_DSN`).
 - `tests/test_publish.py` tests the data files, the pages, the writer and the command.
@@ -23,6 +23,7 @@ The output is exactly these files:
 - `data/exposure_latest.csv`, one row per Postal Area and radius for the latest date.
 - `data/exposure_latest.geojson`, one feature per CSV row with the Postal Area outline.
 - `data/buffers_latest.geojson`, one feature per configured radius.
+- `data/postal_areas.geojson`, one feature per `ref.postal_area` row with only `poa_code_2021`, simplified at 100 m. It lists every Postal Area, including those with no exposure rows. The outlines are ABS ASGS data (CC BY 4.0) and carry no building data, so ADR 0004 holds.
 - `data/history/YYYY-MM-DD.csv`, one file per date in the mart.
 
 The CSV columns, in order, are `utc_date`, `poa_code_2021`, `radius_m`, `buildings_exposed`, `hotspots`, `abs_dwellings_exposed`, `osm_buildings_per_dwelling`, `filter_profile` and `building_version_id`. The GeoJSON properties of `exposure_latest.geojson` are the same nine fields. Each feature of `buffers_latest.geojson` has `radius_m` and `hotspots`, and a null geometry when no hotspot passes the filter.
@@ -88,7 +89,7 @@ Expected: `diff` prints nothing. Running the command again with `--out /tmp/site
 - Why not dbt, or `ST_AsGeoJSON` assembled in Python? ADR 0002 keeps the project to plain SQL. The SQL does the geometry work in PostGIS, where the simplification and the CRS change belong, and Python only serialises the rows with a fixed key order and fixed float formatting.
 - Why one radius filter on the map instead of three layers? The buffers file has one feature per radius and each exposure feature carries its `radius_m`, so the page switches radius with a filter on that property over one source. Three layers would repeat the same data and the same styling.
 - Why does the status page credit DEA? The status page shows the weekly check of FIRMS against DEA Hotspots, which Geoscience Australia publishes under CC BY 4.0. The licence asks for the credit, and `data/SOURCES.md` records it.
-- What happens with an empty mart? Every file is still written. The CSV holds only the header, `exposure_latest.geojson` has no features, each radius in `buffers_latest.geojson` has zero hotspots and a null geometry, no history files are written, and the page says there is no data yet. The command prints `latest date: none` and exits 0.
+- What happens with an empty mart? Every file is still written. The CSV holds only the header, `exposure_latest.geojson` has no features, each radius in `buffers_latest.geojson` has zero hotspots and a null geometry, `postal_areas.geojson` still holds whatever `ref.postal_area` has, no history files are written, and the page says there is no data yet. The command prints `latest date: none` and exits 0.
 - Why are dates shown in AWST? The readers are in WA. Exposure dates are UTC days, so the page states the AWST window each day covers (08:00 to 08:00), and timestamps on the status page are shown in AWST. The stored data and the CSV stay in UTC.
 - Why no SRI hash on MapLibre? The version is pinned to 4.7.1, so the URL names one release. A hash would need to be computed and checked in with the page, and nothing in the repository does that yet. The page handles no secrets and the data files are public aggregates. Add a hash when the page is built by a release step.
 - How does an edited reference table show up? Publishing reads the mart, and the mart is computed from the reference tables. After editing a reference table, recompute the exposure for the affected dates and run `publish` again.

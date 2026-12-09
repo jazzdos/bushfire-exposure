@@ -446,7 +446,7 @@ def test_site_asset_publishes_syncs_and_invalidates(
     ((distribution, paths, reference),) = store.invalidations
     assert distribution == "TESTDIST"
     assert paths == s3.INVALIDATION_PATHS
-    assert len(paths) == 3
+    assert len(paths) == 4
     assert reference == result.run_id
     (event,) = result.get_asset_materialization_events()
     metadata = {k: v.value for k, v in event.materialization.metadata.items()}

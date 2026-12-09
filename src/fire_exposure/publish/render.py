@@ -109,6 +109,19 @@ def buffers_geojson(snapshot: Snapshot) -> bytes:
     return dump_json({"type": "FeatureCollection", "features": features})
 
 
+def postal_areas_geojson(snapshot: Snapshot) -> bytes:
+    """One feature per Postal Area outline, in the snapshot's order."""
+    features = [
+        {
+            "type": "Feature",
+            "properties": {"poa_code_2021": code},
+            "geometry": _geometry(geometry),
+        }
+        for code, geometry in snapshot.postal_areas
+    ]
+    return dump_json({"type": "FeatureCollection", "features": features})
+
+
 def hotspots_geojson(snapshot: Snapshot) -> bytes:
     """The passing hotspots of the latest date as points."""
     features = [

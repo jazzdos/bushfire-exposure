@@ -16,6 +16,7 @@ BUFFER_SIMPLIFY_M: Final = 100.0
 
 type Row = tuple[Any, ...]
 type PoaFeature = tuple[Row, str | None]
+type PostalArea = tuple[str, str | None]
 type BufferRow = tuple[int, int, str | None]
 
 
@@ -25,7 +26,9 @@ class Snapshot:
 
     `rows` holds every current exposure row, in the published column order.
     `poa_features` pairs each latest-date row with its simplified Postal Area
-    outline as GeoJSON text. `buffers` has one (radius_m, hotspots, geometry)
+    outline as GeoJSON text. `postal_areas` has one entry per
+    `ref.postal_area` row: poa_code_2021 and its simplified outline as GeoJSON
+    text, ordered by code. `buffers` has one (radius_m, hotspots, geometry)
     entry per radius. `hotspots` holds (hotspot_id, acquired_at, sensor,
     confidence, frp, geometry) for the passing hotspots of the latest date.
 
@@ -40,6 +43,7 @@ class Snapshot:
     rows: list[Row]
     latest_date: date | None
     poa_features: list[PoaFeature]
+    postal_areas: list[PostalArea]
     buffers: list[BufferRow]
     hotspots: list[Row]
     radii: tuple[int, ...]
@@ -71,6 +75,12 @@ def read_snapshot(conn: psycopg.Connection[Any], config: ExposureConfig) -> Snap
             "freshness_limit_hours": int(FRESHNESS_LIMIT.total_seconds() // 3600),
             "verify_rows": [
                 tuple(r) for r in conn.execute(_sql("verify_latest.sql")).fetchall()
+            ],
+            "postal_areas": [
+                (r[0], r[1])
+                for r in conn.execute(
+                    _sql("postal_areas.sql"), {"tolerance_m": POA_SIMPLIFY_M}
+                ).fetchall()
             ],
         }
         latest_row = conn.execute(
