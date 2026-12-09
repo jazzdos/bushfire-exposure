@@ -17,7 +17,9 @@ comments included.
 Exit codes of `exit_code`: 0 when every check is clean, 3 when a blocking check
 returned rows, 4 when only advisory checks returned rows. This scheme differs on
 purpose from swan-wetland-change, where 4 means nothing was scored. Here 4 lets
-later sensors and jobs tell advisory-only from clean.
+a person or script running `fire-exposure check` tell advisory-only runs from
+clean ones. Dagster evaluates the same checks through
+`orchestration/asset_checks.py` rather than reading exit codes.
 
 Checks are read-only.
 """
