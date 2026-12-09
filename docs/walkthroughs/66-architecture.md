@@ -83,7 +83,7 @@ scripts/scan-identity --history
 
 Expected: no output from either.
 
-To see the drift test work, rename a table in the "Database" section of `docs/architecture.md` and run the pytest line again. The failure names the table and the section. Undo the edit.
+To see the drift test work, rename `ref.geometry_repair` in the "Database" section of `docs/architecture.md` (it appears once, in the `ref` row) and run the pytest line again. The failure reads `missing table or view ref.geometry_repair (add it to the "Database" section of docs/architecture.md)`. Undo the edit. Most other tables appear two to four times in that section, so renaming a single mention of one of those leaves the test green.
 
 To spot-check a disagreement, for example item 1:
 
