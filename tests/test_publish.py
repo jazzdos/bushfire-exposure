@@ -28,9 +28,11 @@ from fire_exposure.publish.render import (
     CSV_COLUMNS,
     MAPLIBRE_CSS_URL,
     MAPLIBRE_JS_URL,
+    dump_json,
     exposure_csv,
     hotspots_geojson,
     index_html,
+    postal_areas_geojson,
     script_json,
     status_html,
     status_json,
@@ -49,6 +51,7 @@ DATA_FILES = {
     "data/exposure_latest.csv",
     "data/exposure_latest.geojson",
     "data/buffers_latest.geojson",
+    "data/postal_areas.geojson",
 }
 NINE = [
     "utc_date",
@@ -125,6 +128,7 @@ def coords(geometry: Any) -> list[tuple[float, float]]:
 
 def test_layout_constants() -> None:
     assert "index.html" in LAYOUT_FILES
+    assert "data/postal_areas.geojson" in LAYOUT_FILES
     assert re.match(HISTORY_PATTERN, "data/history/2026-01-15.csv")
     assert not re.match(HISTORY_PATTERN, "data/history/x.csv")
 
@@ -497,6 +501,102 @@ def test_empty_mart(conn: Any) -> None:
         {"radius_m": r, "hotspots": 0} for r in load_config().radii_m
     ]
     assert all(f["geometry"] is None for f in buffers)
+    assert json.loads(files["data/postal_areas.geojson"]) == {
+        "type": "FeatureCollection",
+        "features": [],
+    }
+
+
+@pytest.mark.db
+def test_postal_areas_geojson(conn: Any) -> None:
+    seeded(conn)
+    doc = json.loads(build_files(conn)["data/postal_areas.geojson"])
+    assert doc["type"] == "FeatureCollection"
+    total = conn.execute("SELECT count(*) FROM ref.postal_area").fetchone()[0]
+    assert len(doc["features"]) == total > 0
+    codes = [
+        r[0]
+        for r in conn.execute(
+            "SELECT poa_code_2021 FROM ref.postal_area ORDER BY poa_code_2021"
+        )
+    ]
+    assert [f["properties"]["poa_code_2021"] for f in doc["features"]] == codes
+    for feature, code in zip(doc["features"], codes, strict=True):
+        assert feature["type"] == "Feature"
+        assert feature["properties"] == {"poa_code_2021": code}
+        assert feature["geometry"] is not None
+        assert feature["geometry"]["type"] in {"Polygon", "MultiPolygon"}
+
+
+@pytest.mark.db
+def test_postal_areas_geojson_includes_area_without_exposure(conn: Any) -> None:
+    seeded(conn)
+    far = 500000
+    conn.execute(
+        "INSERT INTO ref.postal_area (poa_code_2021, geom) "
+        "VALUES ('6999', ST_Multi(ST_MakeEnvelope(%s, %s, %s, %s, 9473)))",
+        (X0 + far, Y0 + far, X0 + far + 1000, Y0 + far + 1000),
+    )
+    files = build_files(conn)
+    features = json.loads(files["data/postal_areas.geojson"])["features"]
+    assert "6999" in [f["properties"]["poa_code_2021"] for f in features]
+    csv_codes = {r[1] for r in parse_csv(files["data/exposure_latest.csv"])[1:]}
+    assert "6999" not in csv_codes
+
+
+@pytest.mark.db
+def test_postal_areas_geojson_coordinate_precision(conn: Any) -> None:
+    seeded(conn)
+    raw = build_files(conn)["data/postal_areas.geojson"]
+    assert not re.search(r"\d\.\d{7,}", raw.decode())
+    ext = conn.execute(
+        "SELECT ST_XMin(e), ST_YMin(e), ST_XMax(e), ST_YMax(e) FROM "
+        "(SELECT ST_Extent(ST_Transform(geom, 4326)) e FROM ref.postal_area) s"
+    ).fetchone()
+    tol = 1e-6
+    for feature in json.loads(raw)["features"]:
+        points = coords(feature["geometry"])
+        assert points
+        for lon, lat in points:
+            assert round(lon, 6) == lon
+            assert round(lat, 6) == lat
+            assert ext[0] - tol <= lon <= ext[2] + tol
+            assert ext[1] - tol <= lat <= ext[3] + tol
+
+
+@pytest.mark.db
+def test_postal_areas_geojson_without_exposure(conn: Any) -> None:
+    add_postal_areas(conn)
+    files = build_files(conn)
+    assert len(json.loads(files["data/postal_areas.geojson"])["features"]) == 3
+    assert json.loads(files["data/exposure_latest.geojson"])["features"] == []
+
+
+def test_postal_areas_geojson_render() -> None:
+    geometry = (
+        '{"type":"Polygon","coordinates":'
+        "[[[116.0,-32.0],[116.1,-32.0],[116.1,-32.1],[116.0,-32.0]]]}"
+    )
+    out = postal_areas_geojson(
+        make_snapshot(postal_areas=[("6001", geometry), ("6002", None)])
+    )
+    expected = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"poa_code_2021": "6001"},
+                "geometry": json.loads(geometry),
+            },
+            {
+                "type": "Feature",
+                "properties": {"poa_code_2021": "6002"},
+                "geometry": None,
+            },
+        ],
+    }
+    assert out == dump_json(expected)
+    assert b'"geometry":null' in out
 
 
 PERTH_STARTED = datetime(2026, 1, 15, 5, 30, tzinfo=UTC)
@@ -524,6 +624,7 @@ def make_snapshot(**overrides: Any) -> Snapshot:
         "rows": [],
         "latest_date": None,
         "poa_features": [],
+        "postal_areas": [],
         "buffers": [(r, 0, None) for r in (1000, 5000, 10000)],
         "hotspots": [],
         "radii": (1000, 5000, 10000),
@@ -1030,10 +1131,10 @@ def test_cli_publishes(conn: Any, db_dsn: str, tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     assert lines == [
-        f"published 7 files to {out}",
+        f"published 8 files to {out}",
         "latest date: 2026-01-15",
     ]
-    assert len(tree(out)) == 7
+    assert len(tree(out)) == 8
 
 
 def test_cli_requires_out(db_dsn: str) -> None:

@@ -18,7 +18,12 @@ from botocore.config import Config
 DELETE_BATCH: Final = 1000
 SHORT_CACHE: Final = "public, max-age=60"
 HISTORY_CACHE: Final = "public, max-age=3600"
-INVALIDATION_PATHS: Final = ("/index.html", "/status.*", "/data/*_latest.*")
+INVALIDATION_PATHS: Final = (
+    "/index.html",
+    "/status.*",
+    "/data/*_latest.*",
+    "/data/postal_areas.geojson",
+)
 
 _CONTENT_TYPES: Final = {
     ".html": "text/html; charset=utf-8",
@@ -26,7 +31,9 @@ _CONTENT_TYPES: Final = {
     ".csv": "text/csv; charset=utf-8",
     ".geojson": "application/geo+json",
 }
-_SHORT_CACHE_NAMES: Final = frozenset({"index.html", "status.json", "status.html"})
+_SHORT_CACHE_NAMES: Final = frozenset(
+    {"index.html", "status.json", "status.html", "data/postal_areas.geojson"}
+)
 
 
 class SyncError(Exception):

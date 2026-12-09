@@ -23,6 +23,7 @@ LAYOUT_FILES: Final = (
     "data/exposure_latest.csv",
     "data/exposure_latest.geojson",
     "data/buffers_latest.geojson",
+    "data/postal_areas.geojson",
 )
 HISTORY_PATTERN: Final = r"^data/history/\d{4}-\d{2}-\d{2}\.csv$"
 
@@ -124,6 +125,7 @@ def build_site(
         "data/exposure_latest.csv": render.exposure_csv(latest_rows),
         "data/exposure_latest.geojson": render.exposure_geojson(snapshot),
         "data/buffers_latest.geojson": render.buffers_geojson(snapshot),
+        "data/postal_areas.geojson": render.postal_areas_geojson(snapshot),
     }
     for day in sorted({r[0] for r in snapshot.rows}):
         day_rows = [r for r in snapshot.rows if r[0] == day]
