@@ -4,7 +4,11 @@ Exit codes: 0 when every check passes, 3 when a blocking check returned rows,
 4 when only advisory checks returned rows, 1 on a database or config error and
 2 on a usage error. The code 4 differs on purpose from swan-wetland-change,
 where 4 means nothing was scored and advisories never change the exit code. Here
-it lets the Dagster sensor and daily job tell advisory-only from clean.
+4 lets a person or script running `fire-exposure check` tell advisory-only runs
+from clean ones. Dagster does not run this command or read its exit codes. It
+evaluates the same checks through the asset checks built in
+`fire_exposure/orchestration/asset_checks.py` (ERROR severity for blocking
+checks, WARN for advisory ones).
 
 Checks are read-only, so the command records no `meta.run` row.
 """
