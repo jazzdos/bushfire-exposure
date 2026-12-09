@@ -165,7 +165,7 @@ PostGIS 17 runs two databases, `dagster` for Dagster's own storage and `exposure
 
 `mart.exposure_daily` holds one row per date, filter profile, building version, Postal Area and radius. `mart.exposure_current` shows profile `default` under the newest building version computed for each date. The history tables keep each distinct version of a date: `mart.exposure_first_reported` is version 1, what was reported on the day, and `mart.exposure_latest` is the highest version, the final answer.
 
-Append-only triggers exist on `mart.exposure_history` and `mart.exposure_history_version` only. They refuse UPDATE, DELETE and TRUNCATE through the function `mart.exposure_history_refuse()`, and they fire for a superuser. Other tables described as append only in comments, `meta.fetch_log` and `meta.verify`, rely on code discipline and have no trigger.
+Append-only triggers exist on `mart.exposure_history`, `mart.exposure_history_version`, `meta.fetch_log` and `meta.verify`. The mart pair use the function `mart.exposure_history_refuse()`. The meta pair use `meta.append_only_refuse()`, added by `7201_meta_append_only`. All four refuse UPDATE, DELETE and TRUNCATE, and they fire for a superuser.
 
 Migrations, in order:
 
@@ -183,6 +183,7 @@ Migrations, in order:
 | `1801_exposure_history` | The history tables, their triggers and the two history views. |
 | `3001_verify` | `meta.verify` and `meta.verify_latest`. |
 | `3801_hotspot_brightness` | Brightness temperature columns on `core.hotspot`. |
+| `7201_meta_append_only` | Append-only triggers on `meta.fetch_log` and `meta.verify`. |
 
 ## CLI and config
 
