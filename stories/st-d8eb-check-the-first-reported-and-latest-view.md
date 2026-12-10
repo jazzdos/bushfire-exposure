@@ -9,6 +9,7 @@ touches: [tests/test_first_reported_views.py]
 exclusive: false
 created: 2026-12-10
 updated: 2026-12-10
+parked_complexity: routine
 ---
 
 ## Description
@@ -64,3 +65,5 @@ Verified in .worktrees/st-d8eb (branch story/st-d8eb, based on main 4d3d612).
 ## Implementation Notes
 
 ## Questions
+
+- 2026-12-10T12:59:39.993Z: The test confirms the anomaly. After building version 2 loads and 2026-01-15 is recomputed, mart.exposure_first_reported for that date returns both the version 1 rows reported on the day (8 rows, 11 buildings) and version 2 rows computed later (3 rows, 3 buildings), each at version_no 1; mart.exposure_latest returns the same 11 rows; both views span every filter profile; mart.exposure_current returns only version 2. Test and walkthrough 73 are committed on story/st-d8eb (03d6d67), not merged. Options: (a) approve a new migration restricting both views to filter_profile 'default', with first-reported taking the first building version of each date (earliest computed_at) and latest taking the newest building version, and the pinned tests flipped on purpose; (b) keep the views as they are and close the story with the characterisation test and walkthrough, leaving the docs/method.md on-the-day query as the documented way; (c) something else.
