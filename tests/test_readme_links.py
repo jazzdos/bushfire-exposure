@@ -33,6 +33,8 @@ DESIGN_DOC: Final = ROOT / "docs" / "plans" / "2026-11-20-bushfire-exposure-desi
 AGENTS: Final = ROOT / "AGENTS.md"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "71-readme-refresh.md"
 STALE_SPEC_PHRASE: Final = "The design doc is the spec"
+STALE_PURPOSE_PHRASE: Final = "The spec is"
+WALKTHROUGH_78: Final = ROOT / "docs" / "walkthroughs" / "78-agents-purpose.md"
 WALKTHROUGH_H2: Final = ("What changed", "Why", "How to check", "Likely questions")
 ADR_COUNT: Final = 9
 BANNER_WINDOW: Final = 4
@@ -164,7 +166,7 @@ def test_screenshot_is_tracked_and_under_500_kb() -> None:
 
 def test_readme_is_identity_safe() -> None:
     text = _readme_text()
-    assert "—" not in text
+    assert "\u2014" not in text
     assert re.search(r"\d{12}", text) is None
     assert "/Users/" not in text
     assert "/home/" not in text
@@ -259,9 +261,35 @@ def test_agents_board_conventions_name_the_original_plan_and_architecture() -> N
     )
 
 
+def test_agents_purpose_names_the_original_plan_and_architecture() -> None:
+    text = AGENTS.read_text(encoding="utf-8")
+    section = _section(text, "Purpose")
+    assert section.strip(), "AGENTS.md has no Purpose section"
+    assert STALE_PURPOSE_PHRASE not in section, (
+        "Purpose still calls the design the spec"
+    )
+    assert "original plan" in section, "Purpose omits 'original plan'"
+    assert "docs/plans/2026-11-20-bushfire-exposure-design.md" in section, (
+        "Purpose omits the design doc path"
+    )
+    assert "docs/architecture.md" in section, "Purpose omits architecture.md"
+
+
 def test_walkthrough_71_is_complete_and_identity_safe() -> None:
     assert WALKTHROUGH.is_file(), "docs/walkthroughs/71-readme-refresh.md is missing"
     text = WALKTHROUGH.read_text(encoding="utf-8")
+    assert tuple(_h2_headings(text)) == WALKTHROUGH_H2
+    assert "\u2014" not in text
+    assert "/Users/" not in text
+    assert re.search(r"\d{12}", text) is None
+    addresses = [a for a in IPV4.findall(text) if a != "127.0.0.1"]
+    assert not addresses, f"IPv4 addresses: {addresses}"
+    assert not EMAIL.findall(text), "an email-like string is present"
+
+
+def test_walkthrough_78_is_complete_and_identity_safe() -> None:
+    assert WALKTHROUGH_78.is_file(), "docs/walkthroughs/78-agents-purpose.md is missing"
+    text = WALKTHROUGH_78.read_text(encoding="utf-8")
     assert tuple(_h2_headings(text)) == WALKTHROUGH_H2
     assert "\u2014" not in text
     assert "/Users/" not in text
