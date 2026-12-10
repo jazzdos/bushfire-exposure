@@ -222,7 +222,7 @@ Environment variable names, by source. Values are never recorded here.
 - `host.env`, the untracked file under the login user's `.config/fire-exposure` that systemd and `deploy/ship.sh` load: `FIRE_EXPOSURE_PG_DATA`.
 - Image build: `FIRE_EXPOSURE_GIT_SHA` and `FIRE_EXPOSURE_UV_LOCK_SHA256` are baked into the image by `deploy/ship.sh` and recorded in `meta.run`.
 - Tests: `FIRE_EXPOSURE_TEST_DSN` selects the test database. It is read by `tests/conftest.py`, not by the package.
-- Backup scripts read `FIRE_EXPOSURE_BACKUP_DIR` and `FIRE_EXPOSURE_BACKUP_DATE` from the shell; these are not Python and are outside the drift test.
+- Backup scripts read `FIRE_EXPOSURE_BACKUP_DIR`, `FIRE_EXPOSURE_BACKUP_DATE`, `FIRE_EXPOSURE_RESTORE_SOURCE_DB` (default `exposure`) and `FIRE_EXPOSURE_RESTORE_SCRATCH` (default `exposure_restore_test`) from the shell; the last two are read by `restore-test.sh` only. These are not Python and are outside the drift test.
 
 `FIRE_EXPOSURE_DSN` is also the `--dsn` default of `fire-exposure migrate`. The FIRMS key never appears in logs, files or commit text.
 
@@ -238,14 +238,14 @@ Dagster keeps compute logs and storage under `dagster/` in the same root. The lo
 
 The PostGIS data directory is set by `FIRE_EXPOSURE_PG_DATA` in `host.env`. It has no default, so a lost file stops the stack instead of starting PostGIS on another directory. Since 2026-12-05 it points at the root SSD, not the data disk (`2026-12-05 PostGIS data directory moved to the root SSD` in `docs/ops-log.md`).
 
-Releases live under `projects/fire-exposure` in the login user's home. `deploy/ship.sh` extracts the commit with `git archive` into `releases/<sha>`, builds `fire-exposure:<sha>` there, runs `fire-exposure migrate` with the new image, repoints the symlink `current` at the release, installs the two systemd units, runs `CHECKPOINT` on PostGIS and restarts `fire-exposure.service`. `deploy/backup/install.sh` copies `backup.sh`, `restore-test.sh`, `discord-post.sh`, `prune.py`, `lib.sh` and `row-counts.sql` to `.local/lib/fire-exposure/backup`, writes the logrotate config to `.config/fire-exposure/logrotate.conf` and installs the timer units, so the timers do not depend on `current`.
+Releases live under `projects/fire-exposure` in the login user's home. `deploy/ship.sh` extracts the commit with `git archive` into `releases/<sha>`, builds `fire-exposure:<sha>` there, runs `fire-exposure migrate` with the new image, repoints the symlink `current` at the release, installs the two systemd units, runs `CHECKPOINT` on PostGIS and restarts `fire-exposure.service`. `deploy/backup/install.sh` copies `backup.sh`, `restore-test.sh`, `discord-post.sh`, `prune.py`, `lib.sh`, `row-counts.sql` and `inventory.sql` to `.local/lib/fire-exposure/backup`, writes the logrotate config to `.config/fire-exposure/logrotate.conf` and installs the timer units, so the timers do not depend on `current`.
 
 ## Backups
 
 - Nightly dump: `deploy/backup/backup.sh` runs `pg_dump -Fc` inside the `postgis` container for the schemas `meta`, `core` and `mart`. The `ref` schema is not dumped; it is rebuilt from the raw files. It checks the dump with `pg_restore -l`, writes the `.counts` sidecar of exact row counts when no writes landed during the dump, and then prunes.
 - Retention: `deploy/backup/prune.py` keeps the newest 14 dumps and the newest remaining dump of each of the 8 newest ISO weeks, with their sidecars.
 - Off-site copy: `fire-exposure offsite-sync` copies every file under the `firms_*` raw datasets, the newest dump and its sidecar to a private versioned S3 bucket. It checks presence by key, never overwrites and never deletes. With no dump it syncs the raw files and exits 1, which fires the alert unit. The bucket expires non-current versions after 90 days.
-- Restore test: `deploy/backup/restore-test.sh` restores the newest dump into the scratch database `exposure_restore_test`, compares exact row counts with the sidecar, or with the live database under `--live`, tolerates restore errors that mention `ref`, which follow from `ref` not being dumped, drops the scratch database and posts the result to Discord with `--notify`.
+- Restore test: `deploy/backup/restore-test.sh` restores the newest dump into the scratch database `exposure_restore_test`, compares exact row counts with the sidecar, or with the live database under `--live`, tolerates restore errors that mention `ref`, which follow from `ref` not being dumped, compares an inventory of the constraints, views and sequences of `meta`, `core` and `mart` with the source database and fails when an object is missing (it tolerates only the objects that depend on `ref`, and only when the scratch database has no `ref` schema), drops the scratch database and posts the result to Discord with `--notify`.
 - Restore from the bucket needs a read credential that the backup uploader does not have; see Hosts.
 
 ## Alerts and publishing

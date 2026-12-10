@@ -22,6 +22,7 @@ for f in backup.sh restore-test.sh discord-post.sh prune.py; do
 done
 install -m 0644 "$deploy/backup/lib.sh" "$lib/lib.sh"
 install -m 0644 "$deploy/backup/row-counts.sql" "$lib/row-counts.sql"
+install -m 0644 "$deploy/backup/inventory.sql" "$lib/inventory.sql"
 
 sed "s|@LOG_DIR@|$logs|g" "$deploy/logrotate/fire-exposure.conf" > "$conf/logrotate.conf"
 

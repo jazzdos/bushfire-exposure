@@ -82,6 +82,14 @@ only the object inventory (the missing foreign keys) shows a bad route; row
 counts are equal in both. (2) A database restored without the migrate step has
 no SRID 9473. (3) ref.building_current is missing without any pg_restore error.
 
+2026-12-11 (st-88bf): restore-test.sh now compares an inventory of constraints,
+views and sequences in meta, core and mart (deploy/backup/inventory.sql) between
+the source database and the restored scratch database. An object that depends
+on ref is tolerated as absent only when the scratch database has no ref schema,
+which is the ordinary nightly case. With a ref schema present, B2 (no building
+version) and B3 (shifted version id) lose the three mart foreign keys and now
+fail the check, as does a restore that loses the view mart.exposure_current.
+
 The tests skip when docker or the fire-exposure-testdb container is not
 available (CI uses a service container under another name) or when
 FIRE_EXPOSURE_TEST_DSN points at another server.
@@ -116,9 +124,10 @@ from test_cli_ref_load_osm import filtered_pbf
 pytestmark = pytest.mark.db
 
 CONTAINER: Final = "fire-exposure-testdb"
-ROW_COUNTS_SQL: Final = (
-    Path(__file__).resolve().parents[1] / "deploy" / "backup" / "row-counts.sql"
-)
+BACKUP_DIR: Final = Path(__file__).resolve().parents[1] / "deploy" / "backup"
+ROW_COUNTS_SQL: Final = BACKUP_DIR / "row-counts.sql"
+INVENTORY_FILE: Final = BACKUP_DIR / "inventory.sql"
+SCRIPT_FILES: Final = ("restore-test.sh", "row-counts.sql", "inventory.sql")
 SCHEMAS: Final = ("ref", "meta", "core", "mart")
 MIGRATION_COUNT: Final = 13
 
@@ -239,6 +248,7 @@ class Source:
     """The seeded source database's dump and what it held when dumped."""
 
     dump: Path
+    database: str
     inventory: frozenset[str]
     counts: dict[str, int]
     version_id: int
@@ -383,6 +393,75 @@ def restore(dump: Path, database: str, *options: str) -> RestoreResult:
     return RestoreResult(done.returncode, stderr, error_blocks(stderr))
 
 
+def script_copy(tmp_path: Path) -> Path:
+    """Copy restore-test.sh and its SQL beside a lib.sh that runs pg in Docker."""
+    target = tmp_path / "scripts"
+    target.mkdir()
+    for name in SCRIPT_FILES:
+        shutil.copy(BACKUP_DIR / name, target / name)
+    (target / "lib.sh").write_text("pg() { docker exec -i " + CONTAINER + ' "$@"; }\n')
+    script = target / "restore-test.sh"
+    script.chmod(0o755)
+    return script
+
+
+def scratch_exists(name: str) -> bool:
+    with psycopg.connect(admin_dsn(), autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT count(*) FROM pg_database WHERE datname = %s", (name,)
+        ).fetchone()
+    assert row is not None
+    return int(row[0]) > 0
+
+
+def run_restore_test(
+    script: Path, source: Source, tmp_path: Path, dump: Path, *extra: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run the copied restore-test.sh on `dump`; return the result and scratch name."""
+    scratch = f"t_restore_{uuid.uuid4().hex}"
+    env = {
+        **os.environ,
+        "FIRE_EXPOSURE_RESTORE_SOURCE_DB": source.database,
+        "FIRE_EXPOSURE_RESTORE_SCRATCH": scratch,
+        "TMPDIR": str(tmp_path),
+    }
+    done = subprocess.run(
+        ["bash", str(script), *extra, str(dump)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert not scratch_exists(scratch), done.stdout + done.stderr
+    return done, scratch
+
+
+def last_line(output: str) -> str:
+    return [line for line in output.splitlines() if line.strip()][-1]
+
+
+def ref_schema_dump(source: Source, tmp_path: Path) -> Path:
+    """A plain-SQL, schema-only dump of ref from the source, to prepare a scratch."""
+    target = tmp_path / "ref-schema.sql"
+    dumped = run_in_container(
+        [
+            "pg_dump",
+            "-s",
+            "-n",
+            "ref",
+            "--no-owner",
+            "--no-privileges",
+            "-U",
+            "postgres",
+            source.database,
+        ],
+        stdout=target,
+    )
+    assert dumped.returncode == 0, dumped.stderr.decode()
+    return target
+
+
 def invoke(*arguments: str) -> Any:
     return CliRunner().invoke(build_app(), list(arguments))
 
@@ -439,7 +518,7 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Source]:
         assert dump.stat().st_size > 0
         for table in SEEDED_TABLES:
             assert table_count(dsn, table) > 0, table
-        yield Source(dump, object_inventory(dsn), row_counts(dsn), version_id)
+        yield Source(dump, database, object_inventory(dsn), row_counts(dsn), version_id)
 
 
 def migrated_scratch(database: str) -> str:
@@ -673,3 +752,121 @@ def test_error_blocks_flag_only_blocks_that_mention_ref() -> None:
     assert [block.mentions_ref for block in error_blocks(stderr)] == [False, True]
     assert error_blocks("") == []
     assert error_blocks("pg_restore: warning: errors ignored on restore: 0\n") == []
+
+
+def mart_foreign_key_names() -> list[str]:
+    """`mart.<table>.<constraint>` for each foreign key in MART_FOREIGN_KEYS."""
+    return sorted(item.rsplit(" ", 1)[1] for item in MART_FOREIGN_KEYS)
+
+
+def test_inventory_sql_flags_only_ref_dependent_objects(source: Source) -> None:
+    done = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-i",
+            CONTAINER,
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            source.database,
+            "-At",
+            "-F",
+            " ",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-f",
+            "-",
+        ],
+        input=INVENTORY_FILE.read_text(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines
+    flagged = {line for line in lines if line.endswith(" ref")}
+    assert flagged == {
+        *(f"constraint {name} ref" for name in mart_foreign_key_names()),
+        "view mart.exposure_current ref",
+    }
+    assert all(line.endswith((" ref", " -")) for line in lines)
+    assert not any(line.split(" ")[1].startswith("ref.") for line in lines)
+    assert {line.split(" ")[0] for line in lines} <= {"constraint", "view", "sequence"}
+    assert any(line.startswith("sequence ") for line in lines)
+
+
+def test_restore_test_passes_the_ordinary_nightly_case(
+    source: Source, tmp_path: Path
+) -> None:
+    script = script_copy(tmp_path)
+
+    done, _ = run_restore_test(script, source, tmp_path, source.dump)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "4 tolerated pg_restore errors mentioning ref" in done.stdout
+    inventory_line = next(
+        line for line in done.stdout.splitlines() if "restore-test: inventory" in line
+    )
+    assert "0 missing, 4 tolerated" in inventory_line
+    assert last_line(done.stdout).startswith(
+        "restore-test: PASS dump source.dump, basis live"
+    )
+
+
+def test_restore_test_fails_when_ref_is_present_but_building_version_is_empty(
+    source: Source, tmp_path: Path
+) -> None:
+    script = script_copy(tmp_path)
+    prep = ref_schema_dump(source, tmp_path)
+
+    done, _ = run_restore_test(
+        script, source, tmp_path, source.dump, "--prep-sql", str(prep)
+    )
+
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert "3 tolerated pg_restore errors mentioning ref" in done.stdout
+    lines = done.stdout.splitlines()
+    for name in mart_foreign_key_names():
+        assert f"  missing constraint {name}" in lines
+    assert not any(line.startswith("  missing view") for line in lines)
+    assert not any(line.endswith(" DIFF") for line in lines)
+    assert last_line(done.stdout).startswith("restore-test: FAIL")
+    assert "3 objects missing" in last_line(done.stdout)
+
+
+def test_restore_test_fails_when_a_restored_view_is_missing(
+    source: Source, tmp_path: Path
+) -> None:
+    script = script_copy(tmp_path)
+    prep = tmp_path / "ref-only.sql"
+    prep.write_text("CREATE SCHEMA ref;\n")
+
+    done, _ = run_restore_test(
+        script, source, tmp_path, source.dump, "--prep-sql", str(prep)
+    )
+
+    assert done.returncode != 0, done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert "  missing view mart.exposure_current" in lines
+    for name in mart_foreign_key_names():
+        assert f"  missing constraint {name}" in lines
+    assert last_line(done.stdout).startswith("restore-test: FAIL")
+    assert "4 objects missing" in last_line(done.stdout)
+
+
+def test_restore_test_rejects_a_missing_prep_sql_file(
+    source: Source, tmp_path: Path
+) -> None:
+    script = script_copy(tmp_path)
+    absent = tmp_path / "no-such-prep.sql"
+
+    done, _ = run_restore_test(
+        script, source, tmp_path, source.dump, "--prep-sql", str(absent)
+    )
+
+    assert done.returncode == 2
+    assert f"restore-test: --prep-sql needs an existing file: {absent}" in done.stderr
