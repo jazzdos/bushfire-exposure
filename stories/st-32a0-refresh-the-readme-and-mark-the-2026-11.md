@@ -8,7 +8,7 @@ depends_on: [st-6ad4, st-d96e, st-35a7]
 touches: [README.md, tests/test_readme_links.py, docs/plans/2026-11-20-bushfire-exposure-design.md, AGENTS.md, docs/walkthroughs/71-readme-refresh.md]
 exclusive: false
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 # Refresh the README and mark the 2026-11-20 design as the original plan
 
@@ -31,3 +31,7 @@ Story D6 of epic M8 (see the epic for the shared rules). Design: `docs/plans/202
 - [ ] `AGENTS.md` lists ADRs 0005 to 0009 under Locked decisions and links `docs/architecture.md` in Purpose; a test asserts it.
 - [ ] `docs/walkthroughs/71-readme-refresh.md` has the four walkthrough H2 headings.
 - [ ] `scripts/scan-identity` and `scripts/scan-identity --history` print nothing; `uv run pytest -q` and the lint gate pass.
+
+## Implementation Notes
+
+- 2026-12-10T00:30:47.125Z: From st-d96e walkthrough 69: the README says Terra MODIS has ceased, but src/fire_exposure/areas.toml sets no MODIS limit. The README refresh (D6) should follow the code; docs/method.md (merged with st-d96e) has the current wording.

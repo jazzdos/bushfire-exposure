@@ -8,7 +8,7 @@ depends_on: [st-204e]
 touches: [docs/method.md, tests/test_method_doc.py, docs/walkthroughs/69-method.md]
 exclusive: false
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 ---
 # Write the exposure method document for outside readers
 
@@ -61,3 +61,16 @@ Differences found between the story text and the code (go in the walkthrough, no
 2. Write `docs/method.md` with an H1 and the nine H2 headings in order (Summary, Inputs, Distance bands and buffers, Mesh blocks to postcodes, Buildings and dwellings, Static heat-source mask, Reported and final figures, Lineage, Known limits). Facts come from the code; each number is quoted from the config and the section cites the path. Links go to `architecture.md`, ADRs 0003 to 0006 (0005 pair form, 0006 same-id conflicts), ADR 0004 and the `docs/research/` notes.
 3. Write `docs/walkthroughs/69-method.md` (H1 `# 69 Method`, then What changed, Why, How to check, Likely questions) with the disagreement list above and any finding from item 5.
 4. Run `uv run pytest -q tests/test_method_doc.py`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `scripts/scan-identity` and `scripts/scan-identity --history`. The orchestrator runs the full gates once at the end and commits. No `README.md`, `docs/architecture.md`, `AGENTS.md` or source change; no luminosity contact; no pipeline command against a live database.
+
+## Implementation Notes
+
+- 2026-12-09T22:18:55.471Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-09T22:58:55.920Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-09T23:38:56.744Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T00:18:57.744Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T00:30:47.479Z: Committed 7586f90 on story/st-d96e. Build verification: 1722 passed, 1 skipped, 3 deselected; ruff, format and mypy clean. Filed two findings as stories (non-spatial POA codes; first-reported views after a building version change) and noted the README MODIS disagreement on st-32a0.
+- 2026-12-10T00:58:58.717Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T01:39:00.621Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T02:19:02.202Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T02:59:03.792Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T03:39:04.873Z: Lease heartbeat: st-d96e work running in the orchestrator session.
