@@ -97,6 +97,7 @@ the same area the pipeline also reports the ABS dwellings exposed (each Mesh
 Block's dwellings weighted by the share of its area inside the buffer) and the
 ratio of OSM buildings to ABS dwellings. The SQL is
 [src/fire_exposure/sql/transforms/exposure_daily.sql](src/fire_exposure/sql/transforms/exposure_daily.sql).
+The full method is in [docs/method.md](docs/method.md).
 
 Limits:
 
@@ -106,11 +107,12 @@ Limits:
   scale error is 0.9% at Perth and up to 1.4% at the northern edge of WA, about
   140 m at 10 km, which is below the 375 m VIIRS pixel. A test checks
   `ST_DWithin` in EPSG:9473 against `geography` with a 1.5% tolerance.
-- The sensor mix changes over time. VIIRS S-NPP delivery stopped on 2026-11-02.
-  NASA's notice says Terra MODIS observations cease on 2026-12-01 (Aqua
-  continues). NOAA-21 SP data starts on 2023-03-01. The 2020-21 season and
-  current days are therefore not counted by the same sensors, and counts across
-  the two periods are not like for like.
+- The sensor mix changes over time. VIIRS S-NPP delivery stopped on 2026-11-02,
+  and `src/fire_exposure/areas.toml` requests it only until that date. VIIRS
+  NOAA-20, VIIRS NOAA-21 and MODIS have no date limit in that file. NOAA-21 SP
+  data starts on 2023-03-01. The 2020-21 season and current days are therefore
+  not counted by the same sensors, and counts across the two periods are not
+  like for like.
 - The radius includes geolocation error. A VIIRS pixel is 375 m and a MODIS
   pixel is 1 km across, so a hotspot point is not the fire's exact position.
 - Postal Areas approximate postcodes. ABS Postal Areas are built from Mesh
@@ -188,10 +190,9 @@ uv run fire-exposure exposure --date YYYY-MM-DD
 separately as `fetch --date YYYY-MM-DD` and `load --date YYYY-MM-DD`. The
 `ref fetch-abs` and `ref fetch-osm` commands print a byte estimate first and
 refuse a download above the size threshold unless `--yes` is given. The daily
-schedule, the deployment and the backups on a home server are described in
-[docs/decisions](docs/decisions/0001-dagster-oss-over-airflow.md) and the
-[design doc](docs/plans/2026-11-20-bushfire-exposure-design.md), and are not
-needed to run locally.
+schedule, the deployment and the backups are described in
+[docs/architecture.md](docs/architecture.md), the procedures are in
+[docs/runbooks/](docs/runbooks/), and none is needed to run locally.
 
 The repo gates are:
 
@@ -249,8 +250,11 @@ dates, where it lost to the pair form. Production keeps the `ST_DWithin` pair
 form and moves the `mesh_block` join after the DISTINCT step (st-845d). The
 changed branch is 3.06 times faster on 2021-02-02 and 1.18 times faster on
 2026-11-17. On dense dates the whole-statement time is dominated by the ABS
-dwellings branch, which is the subject of follow-up st-970e. See
-[the join-order note](docs/research/2026-11-28-exposure-join-order.md).
+dwellings branch. Story st-970e removed the sort spill there by computing the
+dwellings numbers in a materialized CTE before the ordered sum; see
+[walkthrough 54](docs/walkthroughs/54-abs-exposed-sort-spill.md) and
+[the sort-spill note](docs/research/2026-12-04-abs-exposed-sort-spill.md). See
+also [the join-order note](docs/research/2026-11-28-exposure-join-order.md).
 
 ## Map
 
@@ -262,6 +266,14 @@ buildings exposed per Postal Area, and buttons to choose the distance from a
 hotspot (1 km, 5 km or 10 km). Attribution: NASA FIRMS, OpenStreetMap
 contributors and the Australian Bureau of Statistics.
 
+## Operations
+
+[docs/architecture.md](docs/architecture.md) describes what the repo runs now.
+[docs/runbooks/](docs/runbooks/) holds the procedures for shipping, rollback,
+restores, failed partitions, moving the data directory, key rotation and
+alerts. [docs/ops-log.md](docs/ops-log.md) is the dated record of what was done
+on the deployment.
+
 ## Decisions
 
 - [ADR 0001](docs/decisions/0001-dagster-oss-over-airflow.md): Dagster OSS over
@@ -272,8 +284,21 @@ contributors and the Australian Bureau of Statistics.
   EPSG:9473 for storage and distance.
 - [ADR 0004](docs/decisions/0004-publish-per-postcode-aggregates-only.md):
   publish per-postcode aggregates only, under ODbL.
+- [ADR 0005](docs/decisions/0005-pair-form-exposure-query-over-dissolved-buffer.md):
+  pair-form exposure query over the dissolved-buffer form.
+- [ADR 0006](docs/decisions/0006-same-id-hotspot-conflict-rule.md): same-id
+  hotspot conflicts resolved by confidence, then FRP, then first seen.
+- [ADR 0007](docs/decisions/0007-postgis-data-on-ssd-path-from-host-config.md):
+  PostGIS data on the SSD, with its path read from untracked host config.
+- [ADR 0008](docs/decisions/0008-dagster-webserver-binds-tailnet-only.md): the
+  Dagster webserver binds to the tailnet address only.
+- [ADR 0009](docs/decisions/0009-off-site-copy-scope-and-no-read-credential.md):
+  the off-site copy covers raw FIRMS files and the newest dump, never deletes,
+  and has no read credential.
 
-The spec is the [design doc](docs/plans/2026-11-20-bushfire-exposure-design.md).
+The original plan is the
+[2026-11-20 design doc](docs/plans/2026-11-20-bushfire-exposure-design.md) and
+the current state is in [docs/architecture.md](docs/architecture.md).
 The story-by-story notes are in `docs/walkthroughs/`.
 
 ## Licence

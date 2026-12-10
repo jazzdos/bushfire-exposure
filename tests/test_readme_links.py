@@ -18,6 +18,7 @@ REQUIRED_H2: Final = (
     "Run it locally",
     "Query plan",
     "Map",
+    "Operations",
     "Decisions",
 )
 INLINE_TARGET: Final = re.compile(
@@ -28,6 +29,13 @@ IPV4: Final = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 EMAIL: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 MAP_KEY_VALUE: Final = re.compile(r"MAP_KEY=(\S*)")
 EXTERNAL_PREFIXES: Final = ("http://", "https://", "mailto:")
+DESIGN_DOC: Final = ROOT / "docs" / "plans" / "2026-11-20-bushfire-exposure-design.md"
+AGENTS: Final = ROOT / "AGENTS.md"
+WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "71-readme-refresh.md"
+WALKTHROUGH_H2: Final = ("What changed", "Why", "How to check", "Likely questions")
+ADR_COUNT: Final = 9
+BANNER_WINDOW: Final = 4
+DESIGN_HEAD_LINES: Final = 6
 
 
 def _readme_text() -> str:
@@ -113,8 +121,16 @@ def test_every_relative_link_resolves_to_a_tracked_file() -> None:
     paths = _relative_paths(_readme_text())
     assert len(paths) >= MIN_RELATIVE_LINKS, f"only {len(paths)} relative links found"
     tracked = _tracked_files()
-    broken = sorted({path for path in paths if path not in tracked})
-    assert not broken, f"links that are not tracked files: {broken}"
+    directories = {
+        parent.as_posix()
+        for name in tracked
+        for parent in PurePosixPath(name).parents
+        if parent.as_posix() != "."
+    }
+    broken = sorted(
+        {path for path in paths if path not in tracked and path not in directories}
+    )
+    assert not broken, f"links that are neither tracked files nor directories: {broken}"
 
 
 def test_required_h2_sections_in_order() -> None:
@@ -160,15 +176,83 @@ def test_readme_is_identity_safe() -> None:
     )
 
 
-def test_links_to_all_four_adrs() -> None:
-    # The README gains the later ADRs in story D6, which widens this test.
+def test_links_to_every_adr() -> None:
     adrs = sorted(
-        path.name for path in (ROOT / "docs" / "decisions").glob("000[1-4]-*.md")
+        path.name
+        for path in (ROOT / "docs" / "decisions").glob("[0-9][0-9][0-9][0-9]-*.md")
     )
-    assert len(adrs) == 4
+    prefixes = [name[:4] for name in adrs]
+    assert prefixes == [f"{n:04d}" for n in range(1, ADR_COUNT + 1)]
     text = _readme_text()
     missing = [name for name in adrs if name not in text]
     assert not missing, f"ADRs not mentioned: {missing}"
+
+
+def test_operations_section_links_architecture_runbooks_and_ops_log() -> None:
+    text = _readme_text()
+    targets = INLINE_TARGET.findall(_section(text, "Operations"))
+    for expected in ("docs/architecture.md", "docs/runbooks/", "docs/ops-log.md"):
+        assert expected in targets, f"Operations does not link {expected}"
+    headings = _h2_headings(text)
+    assert headings[headings.index("Decisions") - 1] == "Operations"
+
+
+def test_method_section_links_the_method_document() -> None:
+    targets = INLINE_TARGET.findall(
+        _section(_readme_text(), "Exposure method and limits")
+    )
+    assert "docs/method.md" in targets
+
+
+def test_readme_has_no_stale_claims_and_links_the_sort_spill_walkthrough() -> None:
+    text = _readme_text()
+    assert "follow-up st-970e" not in text
+    assert "Terra MODIS observations cease" not in text
+    assert "docs/walkthroughs/54-abs-exposed-sort-spill.md" in _relative_paths(text)
+
+
+def test_design_doc_carries_the_original_plan_banner() -> None:
+    lines = DESIGN_DOC.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "# Bushfire exposure monitor: design"
+    nonblank = [i for i, line in enumerate(lines) if i > 0 and line.strip()]
+    banner = nonblank[0]
+    assert banner < BANNER_WINDOW, f"banner is on line {banner + 1}"
+    assert lines[banner].startswith(">")
+    assert "original plan of 2026-11-20" in lines[banner]
+    targets = INLINE_TARGET.findall(lines[banner])
+    assert "../architecture.md" in targets
+    resolved = (DESIGN_DOC.parent / "../architecture.md").resolve().relative_to(ROOT)
+    assert resolved.as_posix() == "docs/architecture.md"
+    assert "docs/architecture.md" in _tracked_files()
+    assert lines[nonblank[1]].startswith(
+        "Status: approved section by section on 2026-11-20"
+    )
+    assert not any("\u2014" in line for line in lines[:DESIGN_HEAD_LINES])
+
+
+def test_agents_lists_every_adr_and_points_at_architecture() -> None:
+    text = AGENTS.read_text(encoding="utf-8")
+    bullets = [
+        line
+        for line in _section(text, "Locked decisions").splitlines()
+        if line.startswith("- ")
+    ]
+    for number in range(1, ADR_COUNT + 1):
+        prefix = f"- ADR {number:04d}"
+        assert any(line.startswith(prefix) for line in bullets), prefix
+    assert "docs/architecture.md" in _section(text, "Purpose")
+
+
+def test_walkthrough_71_is_complete_and_identity_safe() -> None:
+    assert WALKTHROUGH.is_file(), "docs/walkthroughs/71-readme-refresh.md is missing"
+    text = WALKTHROUGH.read_text(encoding="utf-8")
+    assert tuple(_h2_headings(text)) == WALKTHROUGH_H2
+    assert "\u2014" not in text
+    assert "/Users/" not in text
+    assert re.search(r"\d{12}", text) is None
+    addresses = [a for a in IPV4.findall(text) if a != "127.0.0.1"]
+    assert not addresses, f"IPv4 addresses: {addresses}"
+    assert not EMAIL.findall(text), "an email-like string is present"
 
 
 def test_run_it_locally_commands_present() -> None:
