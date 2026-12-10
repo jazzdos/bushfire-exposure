@@ -5,6 +5,7 @@
 A daily pipeline that counts buildings in WA exposed to active fire, by
 postcode and distance band, and keeps the history of reported and final
 figures. The spec is `docs/plans/2026-11-20-bushfire-exposure-design.md`.
+The current state is in docs/architecture.md; the design doc is the original plan.
 
 ## Current state
 
@@ -31,6 +32,11 @@ Full text in `docs/decisions/`.
 - ADR 0002: PostGIS with plain SQL, no dbt.
 - ADR 0003: EPSG:9473 for storage and distance.
 - ADR 0004: publish per-postcode aggregates only, under ODbL.
+- ADR 0005: pair-form exposure query over the dissolved-buffer form.
+- ADR 0006: same-id hotspot conflicts resolved by confidence, then FRP, then first seen.
+- ADR 0007: PostGIS data on the SSD, path read from untracked host config.
+- ADR 0008: Dagster webserver binds to the tailnet address only.
+- ADR 0009: off-site copy covers raw FIRMS files and the newest dump, never deletes, no read credential.
 
 ## Commands
 

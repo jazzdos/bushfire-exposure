@@ -1,5 +1,7 @@
 # Bushfire exposure monitor: design
 
+> This is the original plan of 2026-11-20. The current state of the repo is described in [docs/architecture.md](../architecture.md).
+
 Status: approved section by section on 2026-11-20 (kit:brainstorming). Repo `bushfire-exposure`, codename `fire-exposure`, profile `research-code`.
 
 ## 1. Purpose
