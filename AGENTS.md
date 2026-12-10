@@ -4,8 +4,8 @@
 
 A daily pipeline that counts buildings in WA exposed to active fire, by
 postcode and distance band, and keeps the history of reported and final
-figures. The spec is `docs/plans/2026-11-20-bushfire-exposure-design.md`.
-The current state is in docs/architecture.md; the design doc is the original plan.
+figures. The original plan is `docs/plans/2026-11-20-bushfire-exposure-design.md`.
+The current state is in `docs/architecture.md`.
 
 ## Current state
 
