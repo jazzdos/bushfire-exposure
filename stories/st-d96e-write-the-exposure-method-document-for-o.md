@@ -5,7 +5,7 @@ type: chore
 epic: st-7287
 priority: P3
 depends_on: [st-204e]
-touches: [docs/method.md, tests/test_method_doc.py, docs/walkthroughs/69-method.md]
+touches: [docs/architecture.md, docs/method.md, docs/walkthroughs/19-checks.md, docs/walkthroughs/69-method.md, docs/walkthroughs/72-meta-append-only.md, src/fire_exposure/checks.py, src/fire_exposure/cli/check.py, src/fire_exposure/sql/migrations/7201_meta_append_only.sql, stories/st-32a0-refresh-the-readme-and-mark-the-2026-11.md, stories/st-6881-enforce-append-only-on-meta-fetch-log-an.md, stories/st-9797-correct-the-check-command-docstring-abou.md, stories/st-bad4-confirm-how-non-spatial-postal-area-code.md, stories/st-d8eb-check-the-first-reported-and-latest-view.md, stories/st-d96e-write-the-exposure-method-document-for-o.md, tests/test_meta_append_only.py, tests/test_method_doc.py]
 exclusive: false
 created: 2026-12-09
 updated: 2026-12-10
@@ -74,3 +74,7 @@ Differences found between the story text and the code (go in the walkthrough, no
 - 2026-12-10T02:19:02.202Z: Lease heartbeat: st-d96e work running in the orchestrator session.
 - 2026-12-10T02:59:03.792Z: Lease heartbeat: st-d96e work running in the orchestrator session.
 - 2026-12-10T03:39:04.873Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T04:19:06.298Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T04:59:07.387Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T05:39:08.178Z: Lease heartbeat: st-d96e work running in the orchestrator session.
+- 2026-12-10T06:19:09.411Z: Lease heartbeat: st-d96e work running in the orchestrator session.
