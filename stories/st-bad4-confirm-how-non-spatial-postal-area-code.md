@@ -5,7 +5,7 @@ type: bug
 priority: P3
 depends_on: []
 discovered_from: st-d96e
-touches: [tests/test_poa_nonspatial.py, docs/method.md]
+touches: [AGENTS.md, README.md, docs/method.md, docs/plans/2026-11-20-bushfire-exposure-design.md, docs/walkthroughs/71-readme-refresh.md, docs/walkthroughs/74-poa-nonspatial.md, stories/st-32a0-refresh-the-readme-and-mark-the-2026-11.md, stories/st-35df-update-the-agents-md-board-convention-th.md, stories/st-bad4-confirm-how-non-spatial-postal-area-code.md, stories/st-d8eb-check-the-first-reported-and-latest-view.md, tests/test_poa_nonspatial.py, tests/test_readme_links.py]
 exclusive: false
 created: 2026-12-10
 updated: 2026-12-10
