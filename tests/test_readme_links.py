@@ -32,6 +32,7 @@ EXTERNAL_PREFIXES: Final = ("http://", "https://", "mailto:")
 DESIGN_DOC: Final = ROOT / "docs" / "plans" / "2026-11-20-bushfire-exposure-design.md"
 AGENTS: Final = ROOT / "AGENTS.md"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "71-readme-refresh.md"
+STALE_SPEC_PHRASE: Final = "The design doc is the spec"
 WALKTHROUGH_H2: Final = ("What changed", "Why", "How to check", "Likely questions")
 ADR_COUNT: Final = 9
 BANNER_WINDOW: Final = 4
@@ -241,6 +242,21 @@ def test_agents_lists_every_adr_and_points_at_architecture() -> None:
         prefix = f"- ADR {number:04d}"
         assert any(line.startswith(prefix) for line in bullets), prefix
     assert "docs/architecture.md" in _section(text, "Purpose")
+
+
+def test_agents_board_conventions_name_the_original_plan_and_architecture() -> None:
+    text = AGENTS.read_text(encoding="utf-8")
+    assert STALE_SPEC_PHRASE not in text, "AGENTS.md still calls the design the spec"
+    section = _section(text, "Board conventions")
+    assert section.strip(), "AGENTS.md has no Board conventions section"
+    assert "docs/architecture.md" in section, "Board conventions omit architecture.md"
+    assert "original plan" in section, "Board conventions omit 'original plan'"
+    assert "docs/plans/2026-11-20-bushfire-exposure-design.md" in section, (
+        "Board conventions omit the design doc path"
+    )
+    assert "docs/plans/2026-11-20-story-refs.md" in section, (
+        "Board conventions omit the story refs map"
+    )
 
 
 def test_walkthrough_71_is_complete_and_identity_safe() -> None:

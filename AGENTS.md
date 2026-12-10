@@ -51,7 +51,8 @@ Full text in `docs/decisions/`.
 
 ## Board conventions
 
-- The design doc is the spec. `docs/plans/2026-11-20-story-refs.md` maps planning refs to story ids.
+- `docs/plans/2026-11-20-bushfire-exposure-design.md` is the original plan of 2026-11-20. `docs/architecture.md` describes the current state and is the document new stories are planned from; read the original plan only for the reasoning behind a locked decision.
+- `docs/plans/2026-11-20-story-refs.md` maps planning refs to story ids.
 - Each story adds `docs/walkthroughs/NN-<slug>.md` (NN is the board ref number) with H2 sections What changed, Why, How to check, Likely questions. Jarrod is walked through each story before he merges it.
 - The test gate runs db-marked tests, so Colima must be running and `scripts/db-up` run before a story is done.
 - Migrations go in `src/fire_exposure/sql/migrations/`, numbered by story: story NN uses `NN01_<slug>.sql`; S04's base migration is `0001_base.sql`. An applied migration is never edited.
