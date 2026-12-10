@@ -5,7 +5,7 @@ type: chore
 priority: P3
 depends_on: []
 discovered_from: st-32a0
-touches: [AGENTS.md, tests/test_readme_links.py]
+touches: [AGENTS.md, docs/runbooks/restore-local.md, docs/walkthroughs/75-restore-live.md, docs/walkthroughs/76-agents-board-convention.md, stories/st-2826-reword-the-agents-md-purpose-sentence-th.md, stories/st-35df-update-the-agents-md-board-convention-th.md, stories/st-fbdf-establish-and-record-the-disaster-restor.md, tests/test_readme_links.py, tests/test_restore_live.py]
 exclusive: false
 created: 2026-12-10
 updated: 2026-12-10
