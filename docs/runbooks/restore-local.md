@@ -1,11 +1,11 @@
 # Restore from the local dump
 
-Part A restores the newest local dump into a scratch database as a test. Part B is the disaster restore into the live database. Part B has not been run, no script exists for it, and its `ref` step is unresolved.
+Part A restores the newest local dump into a scratch database as a test. Part B is the disaster restore into the live database. No script exists for Part B, a person decides before running it, and it has not been run on luminosity. A local run on 2026-12-10 against the test database showed how `ref` is recreated for a dump that refers to one building version (see Part B). It did not cover a dump that refers to two.
 
 ## When to use
 
 - Part A: after a quarterly run needs recording, after a backup change, or before trusting a dump.
-- Part B: only if the live database is lost or unusable. A person decides before running it, because the steps are derived from the scripts and records and are untested.
+- Part B: only if the live database is lost or unusable. A person decides before running it, because the steps come from a run against the local test database only (`tests/test_restore_live.py`, 2026-12-10) and have not been run on luminosity.
 
 ## Before you start
 
@@ -36,28 +36,55 @@ Part A restores the newest local dump into a scratch database as a test. Part B 
 
 ### Part B: disaster restore into the live database
 
-Not yet run. The steps come from `deploy/backup/restore-test.sh` (`pg_restore --no-owner --no-privileges -U postgres -d <db>`, run inside the PostGIS container that `deploy/backup/lib.sh` finds by compose labels) and from [Rollback and recovery](../ops-log.md#rollback-and-recovery). Outline only, no flags beyond those in the script:
+Not run on luminosity. No script exists for it, and a person decides before running it. The route below is the one a local run on 2026-12-10 shows works: `tests/test_restore_live.py` restores a dump in the test PostGIS container (PostgreSQL 17 with PostGIS 3.5), in scratch databases made and dropped by the test. It never touched luminosity or the live database, and its module docstring is the record.
+
+What the record shows, in the test database:
+
+- A plain restore into an empty database (the step 3 command of the old outline, `pg_restore --no-owner --no-privileges`) leaves `ref` missing. `pg_restore` exits 1 with 4 errors, all mentioning `ref`, which `deploy/backup/restore-test.sh` tolerates. Missing are the `ref` schema, its 8 tables (`ref.abs_edition`, `ref.building`, one building partition, `ref.building_version`, `ref.geometry_repair`, `ref.mesh_block`, `ref.postal_area`, `ref.static_heat_source`) with their indexes and sequence, the views `ref.building_current` and `mart.exposure_current`, and the three foreign keys from `mart.exposure_computed`, `mart.exposure_history` and `mart.exposure_history_version` to `ref.building_version`.
+- `fire-exposure migrate` after that restore recreates nothing. It prints `no migrations to apply`, because the restored `meta.schema_migrations` lists every migration as applied. `fire-exposure ref load-abs` and `fire-exposure ref load-osm` both fail in that database, because the `ref` tables do not exist.
+- The same restore has no SRID 9473 in `spatial_ref_sys`, because the dump holds no `public` schema and migrate does not run `0001_base.sql` again. The restored data is intact, but a transform to 9473 fails.
+- Running `fire-exposure migrate` and the `ref` loads before the restore, then `pg_restore --clean --if-exists`, gave a complete database. `pg_restore` exited 0 with empty stderr, the object inventory of `ref`, `meta`, `core` and `mart` equalled the source's, every table in `meta`, `core` and `mart` had the source's row count, and migrate had registered SRID 9473. `--clean --if-exists` drops and recreates only the objects in the dump (`meta`, `core` and `mart`), so the reloaded `ref` stays.
+- The route fails quietly if `ref.building_version` does not hold the ids that `mart.exposure_computed` and `mart.exposure_history` refer to. With `ref` present but no building version loaded, or with a version loaded under a different id (`version_id` is a serial, so ids follow load order), `pg_restore` exits 1 with 3 errors and the 3 foreign keys are missing. Row counts are equal in both cases. `restore-test.sh` would tolerate all 3 errors, so for this route any `pg_restore` error is a failure.
+
+Steps:
 
 1. Stop the stack cleanly: `ssh luminosity 'systemctl --user stop fire-exposure.service'`.
 2. Start only what the restore needs, which is the PostGIS service of the compose project, using the compose command in `deploy/ship.sh`.
-3. Restore meta, core and mart into an empty `exposure` database that has the postgis extension, as the script does for its scratch database. Name the dump explicitly:
+3. Get an empty `exposure` database that has the postgis extension. Which case applies decides the commands. None of them has been run on luminosity. The admin flags match `deploy/backup/restore-test.sh` (`-d postgres -v ON_ERROR_STOP=1`).
+
+   - PostGIS started on a fresh data directory: `deploy/postgis/init.sql` has already created an empty `exposure` (and `dagster`). Do not run `CREATE DATABASE exposure`, which would fail on the existing database.
+   - The old `exposure` database still exists (the unusable case): if it is readable, take the Undo `pg_dump` first, then drop it. `WITH (FORCE)` ends any open connection. This drops only `exposure`, not `dagster`:
+
+     ```
+     ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE exposure WITH (FORCE)" < /dev/null'
+     ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE exposure" < /dev/null'
+     ```
+
+   In both cases, make sure the extension is there (the script's own command, with `IF NOT EXISTS` because the database may already have it, adapted for `exposure`):
 
    ```
-   ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg pg_restore --no-owner --no-privileges -U postgres -d exposure < /mnt/data/fire-exposure/curated/pgdump/<day>.dump'
+   ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg psql -U postgres -d exposure -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS postgis" < /dev/null'
    ```
 
-   Expect the tolerated errors that mention `ref`.
-4. Stop and decide before going on. The restored `meta.schema_migrations` records every migration as applied, so `fire-exposure migrate` skips them all. The dump holds no `ref` schema. `0001_base.sql` creates the `ref` schema and the migrations 1301, 1401, 1501 and 1601 create its tables and the `ref.building_current` view, so after step 3 none of them exists. `fire-exposure ref load-abs` and `fire-exposure ref load-osm` write into those tables and would fail. How to make `ref` exist is not recorded and is not settled by this runbook.
-5. Once `ref` and its tables exist by a route the person has chosen, rebuild the data from the sources with `fire-exposure ref load-abs` and `fire-exposure ref load-osm` (the extracts are fetched by `fire-exposure ref fetch-abs` and `fire-exposure ref fetch-osm`), run in the code image. Load before the stack starts.
-6. Run `fire-exposure migrate`, which applies any migration newer than the dump, then start the stack with `systemctl --user start fire-exposure.service`.
-7. Compare row counts with the `.counts` sidecar of the dump.
+4. Run `fire-exposure migrate` in the code container against that database, the way `deploy/ship.sh` runs it (`--no-deps`, so PostGIS is not touched). This creates every schema, table and view, including `ref`, and registers SRID 9473.
+5. Reload `ref` before the restore, in the code container. The building versions must get the ids the dump's mart tables refer to, because `version_id` is a serial and follows load order. The live mart refers to two versions: `mart.exposure_computed` rows for 365 dates are on `building_version_id` 1 (the 2026-11-21 extract, [ops-log](../ops-log.md#2026-11-22-backfill-of-the-2020-21-wa-season-from-firms-sp)) and rows from 2026-12-04 are on 2 ([ops-log](../ops-log.md#2026-12-08-hotspots-conflict-fix-shipped-and-2026-12-04-loaded)).
+   1. Run `fire-exposure ref load-abs`, after `fire-exposure ref fetch-abs` if the extract is not landed.
+   2. Find which landed file each version came from. In the dump, `meta.fetch_log` holds one `osm_buildings` row per fetch, in fetch order (columns `as_of` and `path`), and `select distinct building_version_id from mart.exposure_computed` lists the ids needed. The ops-log names the extract dates. Land any file that is missing with `fire-exposure ref fetch-osm`, but a fresh fetch gives a newer extract, not the old one, so the original landed files must exist under the raw data directory.
+   3. Load the versions in id order, each with its own file: `fire-exposure ref load-osm --pbf <landed file for version 1>`, then `fire-exposure ref load-osm --pbf <landed file for version 2>`. Without `--pbf`, `ref load-osm` loads only the newest landed extract, which would be id 1 on an empty `ref`, and the version-2 foreign keys would then fail while version-1 rows would point at the wrong extract.
+   4. Confirm `select version_id, extract_date from ref.building_version order by 1` shows every id the mart refers to, with the expected extract dates, before the restore.
 
-What is lost: the `dagster` database (run history) and anything written after the dump. Open questions for the person deciding, none of which has been tested:
+   The record covers one building version only. Reloading two versions in order is not covered by it and not run anywhere. How to identify the landed file of each version from the dump alone is also not recorded, beyond the `meta.fetch_log` and ops-log pointers above.
+6. Restore over the migrated database, dump named explicitly:
 
-- How `ref` is created, because the migration records in the dump stop `fire-exposure migrate` doing it. Replaying the ref-creating migrations by hand is not safe to assume, since 1601 also creates mart objects that the dump already holds.
-- Whether the view and the three foreign keys that fail during the restore (they refer to `ref`) can be recreated afterwards, and by what.
+   ```
+   ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg pg_restore --clean --if-exists --no-owner --no-privileges -U postgres -d exposure < /mnt/data/fire-exposure/curated/pgdump/<day>.dump'
+   ```
 
-This whole of Part B is unverified.
+   Expect exit 0 and no output. Any error means a missing object: stop and report. Do not tolerate `ref` errors here.
+7. Rebuild the heat mask. The dump holds no `ref` rows, so `ref.static_heat_source` (60 cells on live, [ops-log](../ops-log.md#2026-11-23-static-heat-source-mask-built-and-mart-recomputed)) is empty after steps 4 to 6, and until it is rebuilt the next daily run and publish count hotspots inside masked sources such as Karratha. Run `fire-exposure ref build-heat-mask` in the code container. It reads `core.hotspot`, which the restore has just loaded, and prints the cells and checksum. The command starts its own `meta.run` row (kind manual) and writes its counts there, so that row is not a reference. Compare the output with the 60 cells and checksum in the 2026-11-23 ops-log entry linked above, and with the previous `static_heat_source` counts in the restored `meta.run`, which are the second newest row (`select counts->$$static_heat_source$$ from meta.run where counts ? $$static_heat_source$$ order by started_at desc offset 1 limit 1`). Hotspots loaded after the 2026-11-23 build can change the cells and checksum, and the previous run counts show whether the dump already held a different mask. The record does not cover this step.
+8. Start the stack with `systemctl --user start fire-exposure.service`, after the checks below pass.
+
+Still unknown, and not covered by the record: how long the `ref` reload takes and how large its downloads are on luminosity, whether `ref load-osm` assigns the wanted building version ids there (including loading two versions in order), what to do after a `pg_restore` that lost the foreign keys (re-running was not tried), restoring a dump older than the current migrations (the record used a dump taken from a database at the current migrations), and the loss of the `dagster` database (run history). Anything written after the dump is lost.
 
 ## Check it worked
 
@@ -68,11 +95,11 @@ This whole of Part B is unverified.
   ```
 
   A FAIL line: stop and report. Do not retry.
-- Part B: the row counts match the sidecar, `fire-exposure.service` is active, and the checks in [ship](ship.md#check-it-worked) hold.
+- Part B, the checks the 2026-12-10 record used: `pg_restore` exited 0 with empty stderr, the object inventory of `ref`, `meta`, `core` and `mart` has every object of the source (in particular the 3 mart foreign keys, `mart.exposure_current` and `ref.building_current`; the inventory compares objects, not `ref` rows), the row count of every table in `meta`, `core` and `mart` equals the `.counts` sidecar of the dump, and SRID 9473 is in `spatial_ref_sys`. Row counts alone do not show a missing foreign key. After the stack starts, `fire-exposure.service` is active and the checks in [ship](ship.md#check-it-worked) hold. How to produce the object inventory on luminosity is not scripted; the query is `INVENTORY_SQL` in `tests/test_restore_live.py`. Two checks are not in the record and need a person: `ref.building_version` holds every id the mart refers to with the expected extract dates, and `ref.static_heat_source` has the cells and checksum of step 7, compared with the 2026-11-23 ops-log entry and the previous run counts, not with the run that step 7 itself creates. The `.counts` sidecar covers only `meta`, `core` and `mart`, so it shows neither.
 
 ## Undo
 
-Part A leaves no state. Part B has no undo, so take a fresh `pg_dump` first if the live database is still readable.
+Part A leaves no state. Part B has no undo, so take a fresh `pg_dump` first if the live database is still readable, with the command `deploy/backup/backup.sh` uses (`pg_dump -Fc -n meta -n core -n mart -U postgres exposure`, written to a file outside the pgdump directory). Not run on luminosity. The drop in step 3 is not reversible without it.
 
 ## Last exercised
 
