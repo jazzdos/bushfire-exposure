@@ -5,7 +5,7 @@ type: chore
 priority: P3
 depends_on: []
 discovered_from: st-6ad4
-touches: [docs/runbooks/restore-local.md, tests/test_restore_live.py, docs/walkthroughs/75-restore-live.md]
+touches: [docs/method.md, docs/runbooks/restore-local.md, docs/walkthroughs/74-poa-nonspatial.md, docs/walkthroughs/75-restore-live.md, stories/st-88bf-fail-the-restore-check-when-restored-for.md, stories/st-bad4-confirm-how-non-spatial-postal-area-code.md, stories/st-e9eb-keep-building-version-ids-stable-across.md, stories/st-fbdf-establish-and-record-the-disaster-restor.md, tests/test_poa_nonspatial.py, tests/test_restore_live.py]
 exclusive: false
 created: 2026-12-09
 updated: 2026-12-10
@@ -52,5 +52,6 @@ docs/runbooks/restore-local.md (st-6ad4) gives the disaster restore into the liv
 - 2026-12-10T17:09:35.372Z: Built by build-flow wf_ff1c7dc7-f4d, committed 708a48c. Final verification: pytest 1746 passed, 1 skipped, 3 deselected; ruff check, ruff format --check and mypy clean; both identity scans print nothing. Record (local testdb, 2026-12-10): restore into an empty database loses the ref schema, ref.building_current, mart.exposure_current, three mart FKs to ref.building_version and SRID 9473; migrate prints no migrations to apply; ref load-abs and load-osm fail. Migrate, reload ref, then pg_restore --clean --if-exists --no-owner --no-privileges restores every object and row with exit 0. Part B of restore-local.md follows that route and is marked not run on luminosity. Findings filed: st-88bf (restore-test.sh tolerance hides lost FKs), st-e9eb (building version ids must survive the ref reload).
 - 2026-12-10T17:21:11.526Z: Lease heartbeat: st-fbdf work running in the orchestrator session.
 - 2026-12-10T18:01:11.873Z: Lease heartbeat: st-fbdf work running in the orchestrator session.
+- 2026-12-10T18:41:12.864Z: Lease heartbeat: st-fbdf work running in the orchestrator session.
 
 ## Questions
