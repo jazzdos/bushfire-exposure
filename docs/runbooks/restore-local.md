@@ -28,9 +28,13 @@ Part A restores the newest local dump into a scratch database as a test. Part B 
    ssh luminosity '~/.local/lib/fire-exposure/backup/restore-test.sh'
    ```
 
-   Options: `--live` compares against live counts, an explicit dump path restores that dump, and `--notify` posts the summary to Discord through the webhook. The quarterly timer unit uses `--notify`.
+   Options: `--live` compares against live counts, an explicit dump path restores that dump, `--notify` posts the summary to Discord through the webhook, and `--prep-sql FILE` runs a SQL file in the scratch database before the restore. The quarterly timer unit uses `--notify`.
 
-2. The script restores into the scratch database `exposure_restore_test` and always drops it on exit. It tolerates `pg_restore` errors that mention `ref` (4 on 2026-11-22: 1 view and 3 foreign keys) and fails on any other error.
+2. The script restores into the scratch database `exposure_restore_test` and always drops it on exit. It tolerates `pg_restore` errors that mention `ref` (4 on 2026-11-22: 1 view and 3 foreign keys) and fails on any other error. It also compares an object inventory of constraints, views and sequences in `meta`, `core` and `mart` between the source database and the restored one. The 4 objects that depend on `ref` (the 3 foreign keys to `ref.building_version` and the view `mart.exposure_current`) are tolerated as missing only because the scratch database has no `ref` schema. Any other missing object fails the run, and so does any missing object when the scratch database has a `ref` schema.
+
+   The inventory comes from the live source database (`exposure`, or `FIRE_EXPOSURE_RESTORE_SOURCE_DB`) even when row counts use the sidecar. A migration shipped after the dump was taken can therefore make a correct restore fail with a named missing object. Check the ops-log for a later migration before treating it as a bad dump.
+
+   The inventory check is in the repo. It runs on luminosity only after `deploy/backup/install.sh` has run there, which installs `deploy/backup/inventory.sql` beside the script.
 
 3. After a quarterly run, add one line to `docs/ops-log.md` ([walkthrough 26](../walkthroughs/26-backups.md)).
 
@@ -44,7 +48,7 @@ What the record shows, in the test database:
 - `fire-exposure migrate` after that restore recreates nothing. It prints `no migrations to apply`, because the restored `meta.schema_migrations` lists every migration as applied. `fire-exposure ref load-abs` and `fire-exposure ref load-osm` both fail in that database, because the `ref` tables do not exist.
 - The same restore has no SRID 9473 in `spatial_ref_sys`, because the dump holds no `public` schema and migrate does not run `0001_base.sql` again. The restored data is intact, but a transform to 9473 fails.
 - Running `fire-exposure migrate` and the `ref` loads before the restore, then `pg_restore --clean --if-exists`, gave a complete database. `pg_restore` exited 0 with empty stderr, the object inventory of `ref`, `meta`, `core` and `mart` equalled the source's, every table in `meta`, `core` and `mart` had the source's row count, and migrate had registered SRID 9473. `--clean --if-exists` drops and recreates only the objects in the dump (`meta`, `core` and `mart`), so the reloaded `ref` stays.
-- The route fails quietly if `ref.building_version` does not hold the ids that `mart.exposure_computed` and `mart.exposure_history` refer to. With `ref` present but no building version loaded, or with a version loaded under a different id (`version_id` is a serial, so ids follow load order), `pg_restore` exits 1 with 3 errors and the 3 foreign keys are missing. Row counts are equal in both cases. `restore-test.sh` would tolerate all 3 errors, so for this route any `pg_restore` error is a failure.
+- The route fails quietly if `ref.building_version` does not hold the ids that `mart.exposure_computed` and `mart.exposure_history` refer to. With `ref` present but no building version loaded, or with a version loaded under a different id (`version_id` is a serial, so ids follow load order), `pg_restore` exits 1 with 3 errors and the 3 foreign keys are missing. Row counts are equal in both cases. The script still tolerates the 3 errors, but its inventory check now fails when `ref` is present and the 3 foreign keys are missing (reproduced with `--prep-sql` in `tests/test_restore_live.py`). For this route any `pg_restore` error is still a failure.
 
 Steps:
 
@@ -74,28 +78,35 @@ Steps:
    4. Confirm `select version_id, extract_date from ref.building_version order by 1` shows every id the mart refers to, with the expected extract dates, before the restore.
 
    The record covers one building version only. Reloading two versions in order is not covered by it and not run anywhere. How to identify the landed file of each version from the dump alone is also not recorded, beyond the `meta.fetch_log` and ops-log pointers above.
-6. Restore over the migrated database, dump named explicitly:
+6. Save the inventory of the migrated database before the restore. After step 3 no live source exists, so this snapshot is the yardstick: the migrations create every constraint, view and sequence, and `ref` is loaded by step 5, so the snapshot has all four `ref`-dependent objects. It uses the installed `inventory.sql` (see [Part A](#part-a-restore-test)) and the same command as `restore-test.sh`, and writes on luminosity outside the dump directory:
+
+   ```
+   ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg psql -U postgres -d exposure -At -F " " -v ON_ERROR_STOP=1 -f - < ~/.local/lib/fire-exposure/backup/inventory.sql | LC_ALL=C sort > ~/inventory-before-restore.txt'
+   ```
+
+   The file must not be empty (`wc -l` on it).
+7. Restore over the migrated database, dump named explicitly:
 
    ```
    ssh luminosity '. ~/.local/lib/fire-exposure/backup/lib.sh; pg pg_restore --clean --if-exists --no-owner --no-privileges -U postgres -d exposure < /mnt/data/fire-exposure/curated/pgdump/<day>.dump'
    ```
 
    Expect exit 0 and no output. Any error means a missing object: stop and report. Do not tolerate `ref` errors here.
-7. Rebuild the heat mask. The dump holds no `ref` rows, so `ref.static_heat_source` (60 cells on live, [ops-log](../ops-log.md#2026-11-23-static-heat-source-mask-built-and-mart-recomputed)) is empty after steps 4 to 6, and until it is rebuilt the next daily run and publish count hotspots inside masked sources such as Karratha. Run `fire-exposure ref build-heat-mask` in the code container. It reads `core.hotspot`, which the restore has just loaded, and prints the cells and checksum. The command starts its own `meta.run` row (kind manual) and writes its counts there, so that row is not a reference. Compare the output with the 60 cells and checksum in the 2026-11-23 ops-log entry linked above, and with the previous `static_heat_source` counts in the restored `meta.run`, which are the second newest row (`select counts->$$static_heat_source$$ from meta.run where counts ? $$static_heat_source$$ order by started_at desc offset 1 limit 1`). Hotspots loaded after the 2026-11-23 build can change the cells and checksum, and the previous run counts show whether the dump already held a different mask. The record does not cover this step.
-8. Start the stack with `systemctl --user start fire-exposure.service`, after the checks below pass.
+8. Rebuild the heat mask. The dump holds no `ref` rows, so `ref.static_heat_source` (60 cells on live, [ops-log](../ops-log.md#2026-11-23-static-heat-source-mask-built-and-mart-recomputed)) is empty after steps 4 to 7, and until it is rebuilt the next daily run and publish count hotspots inside masked sources such as Karratha. Run `fire-exposure ref build-heat-mask` in the code container. It reads `core.hotspot`, which the restore has just loaded, and prints the cells and checksum. The command starts its own `meta.run` row (kind manual) and writes its counts there, so that row is not a reference. Compare the output with the 60 cells and checksum in the 2026-11-23 ops-log entry linked above, and with the previous `static_heat_source` counts in the restored `meta.run`, which are the second newest row (`select counts->$$static_heat_source$$ from meta.run where counts ? $$static_heat_source$$ order by started_at desc offset 1 limit 1`). Hotspots loaded after the 2026-11-23 build can change the cells and checksum, and the previous run counts show whether the dump already held a different mask. The record does not cover this step.
+9. Start the stack with `systemctl --user start fire-exposure.service`, after the checks below pass.
 
 Still unknown, and not covered by the record: how long the `ref` reload takes and how large its downloads are on luminosity, whether `ref load-osm` assigns the wanted building version ids there (including loading two versions in order), what to do after a `pg_restore` that lost the foreign keys (re-running was not tried), restoring a dump older than the current migrations (the record used a dump taken from a database at the current migrations), and the loss of the `dagster` database (run history). Anything written after the dump is lost.
 
 ## Check it worked
 
-- Part A: the final line reads `restore-test: PASS dump <name>, basis sidecar, <N> tables`, every table row is `OK`, and the scratch database is gone. This query expects 0:
+- Part A: the final line reads `restore-test: PASS dump <name>, basis sidecar, <N> tables`, every table row is `OK`, the inventory line reads `restore-test: inventory <S> objects in source, 0 missing, 4 tolerated (depend on ref)`, and the scratch database is gone. This query expects 0:
 
   ```
   ssh luminosity 'docker exec fire-exposure-postgis-1 psql -U postgres -Atc "select count(*) from pg_database where datname = \$\$exposure_restore_test\$\$"'
   ```
 
-  A FAIL line: stop and report. Do not retry.
-- Part B, the checks the 2026-12-10 record used: `pg_restore` exited 0 with empty stderr, the object inventory of `ref`, `meta`, `core` and `mart` has every object of the source (in particular the 3 mart foreign keys, `mart.exposure_current` and `ref.building_current`; the inventory compares objects, not `ref` rows), the row count of every table in `meta`, `core` and `mart` equals the `.counts` sidecar of the dump, and SRID 9473 is in `spatial_ref_sys`. Row counts alone do not show a missing foreign key. After the stack starts, `fire-exposure.service` is active and the checks in [ship](ship.md#check-it-worked) hold. How to produce the object inventory on luminosity is not scripted; the query is `INVENTORY_SQL` in `tests/test_restore_live.py`. Two checks are not in the record and need a person: `ref.building_version` holds every id the mart refers to with the expected extract dates, and `ref.static_heat_source` has the cells and checksum of step 7, compared with the 2026-11-23 ops-log entry and the previous run counts, not with the run that step 7 itself creates. The `.counts` sidecar covers only `meta`, `core` and `mart`, so it shows neither.
+  A FAIL line: stop and report. Do not retry. A FAIL line whose reasons include `<M> objects missing from the restored database` has `  missing constraint ...` or `  missing view ...` lines above it, for example a lost foreign key from a mart table to `ref.building_version`.
+- Part B, the checks the 2026-12-10 record used: `pg_restore` exited 0 with empty stderr, the object inventory of `ref`, `meta`, `core` and `mart` has every object of the source (in particular the 3 mart foreign keys, `mart.exposure_current` and `ref.building_current`; the inventory compares objects, not `ref` rows), the row count of every table in `meta`, `core` and `mart` equals the `.counts` sidecar of the dump, and SRID 9473 is in `spatial_ref_sys`. Row counts alone do not show a missing foreign key. After the stack starts, `fire-exposure.service` is active and the checks in [ship](ship.md#check-it-worked) hold. The query for `meta`, `core` and `mart` is `deploy/backup/inventory.sql`. After the restore, run the same command as step 6 with the output to `~/inventory-after-restore.txt`, then `ssh luminosity 'diff ~/inventory-before-restore.txt ~/inventory-after-restore.txt'`. Empty output means every object that the migrated database had survived the restore, and any `<` line is a missing object. The last column is `ref` in both, because `ref` is loaded before the restore, so compare it too. `INVENTORY_SQL` in `tests/test_restore_live.py` also covers `ref`. Two checks are not in the record and need a person: `ref.building_version` holds every id the mart refers to with the expected extract dates, and `ref.static_heat_source` has the cells and checksum of step 8, compared with the 2026-11-23 ops-log entry and the previous run counts, not with the run that step 7 itself creates. The `.counts` sidecar covers only `meta`, `core` and `mart`, so it shows neither.
 
 ## Undo
 
