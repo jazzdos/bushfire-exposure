@@ -9,7 +9,7 @@ discovered_from: st-6e43
 touches: [docs/ops-log.md, docs/walkthroughs/65-offsite-shipped.md, tests/test_offsite_shipped_records.py]
 exclusive: false
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-11
 parked_complexity: routine
 ---
 # Ship the off-site sync and confirm the first copy and a restore
@@ -55,6 +55,7 @@ The restore check needs a credential that can read the backup bucket `jazzdos-fi
 - 2026-12-09T04:41:09.918Z: Lease heartbeat: st-191c work running in the orchestrator session.
 - 2026-12-09T04:49:10.572Z: Build run wf_d6943312-73d (2026-12-09) stopped in batch B. Done, never repeat: batch A shipped main 28d39d3 at 04:37:47Z (dry run 9 lines, ship exit 0, healthy 04:38:42Z, no rollback, 1Password BACKUP_AWS_ labels present); batch B ran install.sh from the new release (offsite timer next Sun 2026-12-13 05:11 UTC), the dry run (2858 would be uploaded), the first real sync and the second run through the systemd unit (2858 already present). Not done: B's read-only bucket checks (list-objects-v2 count, remote size of the newest dump, local 31930526 bytes), all of C (head-object, presign, download, sha256, restore-test) and D (records and gates), because the fire-exposure-tf profile session on lux expired ('Your session has expired. Please reauthenticate using aws login'). Readings A and B, ledger, plan and batches are copied to the worktree git dir: .git/worktrees/st-191c/st-191c-readings/. The resume must re-plan from B's remaining read-only checks onward and must not re-run the ship, install, dry run or syncs.
 - 2026-12-09T13:51:46.570Z: Walkthrough number clash: st-3975 (another session, publish postal_areas.geojson) adds docs/walkthroughs/65-postal-areas-geojson.md. If st-3975 merges first, st-191c's records should use the next free walkthrough number below 66 or above 71 (66 to 71 are reserved for M8) and its record test should follow.
+- 2026-12-11T02:28:22.368Z: Jarrod confirmed the recommended path on 2026-12-11 at 02:28Z: he renews the fire-exposure-tf session with aws login, then the story is unparked and resumes inside the 04:30Z to 15:00Z luminosity window. At 02:27Z the profile session was still expired, so the story stays parked until aws sts get-caller-identity succeeds. Remaining work is unchanged: bucket count and size check, restore comparison (option A), records. Completed ops are never repeated.
 
 ## Implementation Plan
 

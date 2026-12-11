@@ -60,4 +60,6 @@ ref.building_version.version_id is a serial. mart.exposure_computed mart.exposur
 
 ## Implementation Notes
 
+- 2026-12-11T01:19:54.860Z: story done ran no command gates: type task has no entry in config.json defaults (feature, bug, chore only), and resolveGates falls back to an empty list, so the evidence file lists no gates. The merged tree 8ac7b42 is byte-identical to the story branch tree that build-flow's final verification ran on (main did not move between base b968c5f and the merge): pytest 1770 passed, 1 skipped, 3 deselected, matching collect-only 1771; ruff check, ruff format --check and mypy clean. Fix filed as a separate story.
+
 ## Questions
