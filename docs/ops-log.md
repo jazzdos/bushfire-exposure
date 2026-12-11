@@ -1251,3 +1251,62 @@ No key was created and no policy was changed.
 ### Standards inventory
 
 The inventory change is the patch `docs/handoffs/2026-12-standards-inventory-offsite.patch`. Jarrod applies it at merge with `git am -3`. Nothing in `~/Documents/standards` was changed.
+
+## 2026-12-11 History rewritten to remove a home path
+
+Story st-9c33 rewrote local main to remove one absolute home path that commit ff4ea26 added in a story board file. Jarrod's standing answer on st-5344 (2026-12-08) covers this case: if a new home path lands in a commit before H6, the same procedure runs again. It ran with no other story in progress. Nothing was pushed and no visibility changed. Pushing main and the flip to public stay Jarrod's.
+
+### Why
+
+`scripts/scan-identity --history` printed one line on 2026-12-11. Commit ff4ea26 (story st-9fcb: board update) added a heading line in `stories/st-d8eb-check-the-first-reported-and-latest-view.md` that named the st-d8eb worktree by its absolute path. The st-d8eb orchestrator had recorded a planner plan with that path. The later commit 8385b28 (story st-d8eb: board update) had already fixed the line in the tree, and the tree scan printed nothing, but the line stayed in the added lines of ff4ea26 and so in history. The repo goes public at H6, so history had to be fixed as well.
+
+| Old id | New id | Date | File under `stories/` |
+|---|---|---|---|
+| `ff4ea26e5186535fb872ec5216d0438f8e76fa0c` | `76f8b113f9ba2c0009cffaf5de0c8929796fd602` | 2026-12-11 | `st-d8eb-check-the-first-reported-and-latest-view.md` |
+
+### Method
+
+- **Backup.** A bundle of all refs, `pre-rewrite-all.bundle`, was made outside the repo with `git bundle create --all`. It is kept in the orchestrator scratchpad on lux. Its sha256 is `b3a084a9e5b8fd79f0aae0341779a4bfe6373d22e29f146694f10275afff618d`. No backup ref was made in the repo, because a ref there could be pushed.
+- **Rewrite.** It ran in a throwaway clone made with `git clone --no-local`, never in the main checkout or a worktree. The tool was git-filter-repo with `--refs` set to main and story/st-9c33, `--replace-text` mapping the absolute home prefix of the worktree path to nothing so that the line reads `.worktrees/st-d8eb`, and `--preserve-commit-hashes`.
+- **Moving the refs.** The clone's branches were fetched into temporary refs. Then `git update-ref <ref> <new> <old>` moved main and story/st-9c33, and the temporary refs were deleted. The main checkout was not reset.
+
+### Result
+
+| | Old | New |
+|---|---|---|
+| main tip | `8385b2869ba2252b528793193493e4c917b417c1` | `bde52ff328bc2d1ccd383e478621a13136de3a5d` |
+| story/st-9c33 tip | `8385b2869ba2252b528793193493e4c917b417c1` | `bde52ff328bc2d1ccd383e478621a13136de3a5d` |
+| tree id | `cf0ed3c1cdf3e7645dff1f876c2fb5dfb61ab2b7` | `cf0ed3c1cdf3e7645dff1f876c2fb5dfb61ab2b7` |
+
+- **Count.** The history has 261 commits before and after.
+- **Ids.** Three commit ids changed: ff4ea26, the merge 42d16f4 of story/st-d8eb, and 8385b28. Every commit before ff4ea26 keeps its id, and so do the commits f51a665 and c77cdf0 of the merged st-d8eb side branch.
+- **Origin.** `origin/main` 8cfd44b is still an ancestor of main, so the next push of main is a fast-forward and needs no force.
+- **Checks that passed.** The per-commit identity scan of the clone found nothing. The two tips have the same tree id before and after. The ancestor check exited 0. The commit count is unchanged. `scripts/scan-identity --history` and `scripts/scan-identity` on the main checkout printed nothing. No other ref moved, no temporary ref is left, and `origin/main` is unchanged.
+
+### Old-to-new commit ids
+
+Any old commit id quoted anywhere in the repo is read through this map. The old ids are quoted only in the board files of st-9c33, st-9fcb and st-d8eb under `stories/`. Quoted ids are not edited, as in the st-5344 rewrite, because a commit message cannot be edited without a further rewrite. Each new id has the same length as the quoted one.
+
+| Quoted id | New id | Subject |
+|---|---|---|
+| `ff4ea26` | `76f8b11` | story st-9fcb: board update |
+| `ff4ea26e5186535fb872ec5216d0438f8e76fa0c` | `76f8b113f9ba2c0009cffaf5de0c8929796fd602` | story st-9fcb: board update |
+| `42d16f4` | `32a4cbd` | story st-d8eb: Check the first-reported and latest views after a building version change |
+| `42d16f4c7df625224a69dd4599deb3089028624b` | `32a4cbdc339b3f0414fe19a06e9048bec19e2aba` | story st-d8eb: Check the first-reported and latest views after a building version change |
+| `8385b28` | `bde52ff` | story st-d8eb: board update |
+| `8385b2869ba2252b528793193493e4c917b417c1` | `bde52ff328bc2d1ccd383e478621a13136de3a5d` | story st-d8eb: board update |
+
+### Releases on luminosity
+
+None of the rewritten ids was shipped. `deploy/ship.sh` ships only ids that are on main, and luminosity was not touched.
+
+### Old objects
+
+The old objects remain in the local object database. The old main stays reachable through the reflog of main for about 30 days by default, because the gc settings are unset, and through the bundle. The bundle sits in the orchestrator scratchpad on lux, which a reboot of lux clears, so it is not durable as it stands. Jarrod can copy the bundle to a durable place outside the repo and check its sha256 against the value above, if he wants the old history kept. The home path remains in the old objects until they are pruned or the bundle is deleted.
+
+### Acceptance criteria
+
+1. `scripts/scan-identity --history` prints nothing and exits 0: Met. It printed nothing after the rewrite.
+2. main has the same tree id before and after the rewrite and origin/main 8cfd44b is still an ancestor of main: Met. The tree id is `cf0ed3c1cdf3e7645dff1f876c2fb5dfb61ab2b7` on both sides and the ancestor check exited 0.
+3. `docs/ops-log.md` records the rewrite with the old-to-new id map for every rewritten commit: Met. This section maps all three rewritten commits.
+4. Nothing is pushed: Met. Nothing was pushed and `origin/main` is still 8cfd44b.
