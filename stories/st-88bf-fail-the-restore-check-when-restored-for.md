@@ -5,10 +5,10 @@ type: bug
 priority: P2
 depends_on: []
 discovered_from: st-fbdf
-touches: [deploy/backup/restore-test.sh, tests/test_restore_live.py, docs/runbooks/restore-local.md]
+touches: [AGENTS.md, deploy/backup/install.sh, deploy/backup/inventory.sql, deploy/backup/restore-test.sh, docs/architecture.md, docs/runbooks/restore-local.md, docs/walkthroughs/77-restore-inventory-check.md, docs/walkthroughs/78-agents-purpose.md, stories/st-2826-reword-the-agents-md-purpose-sentence-th.md, stories/st-88bf-fail-the-restore-check-when-restored-for.md, tests/test_readme_links.py, tests/test_restore_live.py]
 exclusive: false
 created: 2026-12-10
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 ## Description
