@@ -366,3 +366,165 @@ def test_osmconf_adds_building_to_points_and_keeps_it_on_multipolygons() -> None
     parser.read_string(text)
     assert "building" in parser["points"]["attributes"].split(",")
     assert "building" in parser["multipolygons"]["attributes"].split(",")
+
+
+def building_versions(conn: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        "SELECT version_id, extract_date, source_sha256, filtered_sha256, row_count"
+        " FROM ref.building_version ORDER BY version_id"
+    ).fetchall()
+
+
+@pytest.fixture
+def unregistered(db_dsn: str, tmp_path: Path) -> tuple[psycopg.Connection[Any], Path]:
+    require_osmium()
+    conn = connect(db_dsn)
+    migrate(conn)
+    return conn, filtered_pbf(tmp_path)
+
+
+@pytest.mark.db
+def test_explicit_id_registers_an_unregistered_file_and_loads_it(
+    db_dsn: str, unregistered: tuple[psycopg.Connection[Any], Path], tmp_path: Path
+) -> None:
+    conn, pbf = unregistered
+    result = load_buildings(
+        db_dsn, pbf=pbf, version_id=3, extract_date=datetime.date(2026, 11, 19)
+    )
+    assert result == BuildingLoadResult(
+        action="loaded",
+        version_id=3,
+        row_count=4,
+        polygons=3,
+        points=1,
+        without_mesh_block=4,
+        registered=True,
+    )
+    assert partitions(conn) == ["building_v3"]
+    assert building_versions(conn) == [
+        (3, datetime.date(2026, 11, 19), "0" * 64, workbook_sha256(pbf), 4)
+    ]
+    assert buildings_module.UNKNOWN_SOURCE_SHA256 == "0" * 64
+
+    # The identity sequence moved past the explicit id.
+    other = tmp_path / "other.osm.pbf"
+    subprocess.run(
+        [
+            require_osmium(),
+            "cat",
+            str(pbf),
+            "-o",
+            str(other),
+            "--overwrite",
+            "--output-header=osmosis_replication_timestamp=2026-12-19T20:21:22Z",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert register(conn, other, datetime.date(2026, 12, 19), "b") == 4
+
+    again = load_buildings(
+        db_dsn,
+        pbf=pbf,
+        version_id=3,
+        extract_date=datetime.date(2026, 11, 19),
+        ogr2ogr="no-such-ogr2ogr-binary",
+    )
+    assert again.action == "unchanged"
+    assert again.version_id == 3
+    assert again.registered is False
+
+
+@pytest.mark.db
+def test_default_call_does_not_report_registration(
+    db_dsn: str, env: tuple[psycopg.Connection[Any], Path, int]
+) -> None:
+    _, pbf, version = env
+    result = load_buildings(db_dsn, pbf=pbf)
+    assert result.version_id == version
+    assert result.registered is False
+
+
+@pytest.mark.db
+def test_explicit_id_matching_the_registered_id_loads_as_before(
+    db_dsn: str, env: tuple[psycopg.Connection[Any], Path, int]
+) -> None:
+    _, pbf, version = env
+    result = load_buildings(db_dsn, pbf=pbf, version_id=version)
+    assert (result.action, result.version_id, result.registered) == (
+        "loaded",
+        version,
+        False,
+    )
+
+
+@pytest.mark.db
+def test_explicit_id_that_differs_from_the_registered_id_changes_nothing(
+    db_dsn: str, env: tuple[psycopg.Connection[Any], Path, int]
+) -> None:
+    conn, pbf, version = env
+    assert version == 1
+    before = building_versions(conn)
+    with pytest.raises(BuildingLoadError, match=r"version 1.*2|2.*version 1"):
+        load_buildings(
+            db_dsn, pbf=pbf, version_id=2, extract_date=datetime.date(2026, 11, 19)
+        )
+    assert building_versions(conn) == before
+    assert partitions(conn) == []
+    assert stage_tables(conn) == []
+
+
+@pytest.mark.db
+def test_explicit_id_without_extract_date_registers_nothing(
+    db_dsn: str, unregistered: tuple[psycopg.Connection[Any], Path]
+) -> None:
+    conn, pbf = unregistered
+    with pytest.raises(BuildingLoadError, match="--extract-date"):
+        load_buildings(db_dsn, pbf=pbf, version_id=3)
+    assert building_versions(conn) == []
+    assert partitions(conn) == []
+
+
+@pytest.mark.db
+def test_explicit_id_used_by_another_file_changes_nothing(
+    db_dsn: str, unregistered: tuple[psycopg.Connection[Any], Path], tmp_path: Path
+) -> None:
+    conn, pbf = unregistered
+    other = tmp_path / "other.osm.pbf"
+    other.write_bytes(b"a different file")
+    taken = register(conn, other, datetime.date(2026, 10, 1), "c")
+    before = building_versions(conn)
+    with pytest.raises(BuildingLoadError, match=rf"version {taken}.*exists"):
+        load_buildings(
+            db_dsn,
+            pbf=pbf,
+            version_id=taken,
+            extract_date=datetime.date(2026, 11, 19),
+        )
+    assert building_versions(conn) == before
+    assert partitions(conn) == []
+
+
+@pytest.mark.db
+def test_failed_explicit_load_keeps_the_row_and_a_rerun_loads_it(
+    db_dsn: str, unregistered: tuple[psycopg.Connection[Any], Path]
+) -> None:
+    conn, pbf = unregistered
+    extract = datetime.date(2026, 11, 19)
+    with pytest.raises(OgrError):
+        load_buildings(
+            db_dsn,
+            pbf=pbf,
+            version_id=3,
+            extract_date=extract,
+            ogr2ogr="no-such-ogr2ogr-binary",
+        )
+    assert [(r[0], r[4]) for r in building_versions(conn)] == [(3, None)]
+    assert partitions(conn) == []
+    result = load_buildings(db_dsn, pbf=pbf, version_id=3, extract_date=extract)
+    assert (result.action, result.version_id, result.registered) == (
+        "loaded",
+        3,
+        False,
+    )
+    assert partitions(conn) == ["building_v3"]

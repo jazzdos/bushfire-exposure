@@ -24,10 +24,21 @@ Rules:
 8. `mb_code_2021` is the mesh block containing the building's representative
    point (`ST_PointOnSurface`), the lowest code when several touch it, and NULL
    when none does. It is set by the INSERT, never by a later UPDATE.
+9. An explicit `version_id` lets an operator reload a landed file under a chosen
+   id after a restore, when the mart tables name versions the empty `ref` schema
+   no longer holds. A file that is registered must be registered under that id,
+   or the call fails and writes nothing. An unregistered file needs an
+   `extract_date` and an id no other row uses; the row is inserted with
+   `UNKNOWN_SOURCE_SHA256` as its source digest, inside the lock and before
+   staging, and the identity sequence moves to the highest id so a later
+   `ref fetch-osm` insert cannot collide. The registration is committed before
+   the load; a failed load leaves the row with a NULL `row_count` and a rerun
+   with the same arguments loads it.
 """
 
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 import shutil
@@ -51,6 +62,9 @@ STAGE_PT_TABLE: Final = "osm_building_pt"
 LOCK_KEYS: Final = (0x46455850, 0x424C4400)  # ASCII 'FEXP', then 'BLD' and a zero
 OSMCONF: Final = Path(__file__).with_name("osmconf.ini")
 _STDERR_HEAD: Final = 200
+# The download digest is not recoverable after a restore; this marks a row
+# registered from a landed file instead of by `ref fetch-osm`.
+UNKNOWN_SOURCE_SHA256: Final = "0" * 64
 
 
 class BuildingLoadError(Exception):
@@ -68,6 +82,7 @@ class BuildingLoadResult:
         polygons: Rows whose geometry is not a point.
         points: Rows whose geometry is a point.
         without_mesh_block: Rows with a NULL `mb_code_2021`.
+        registered: True when this call inserted the version row.
     """
 
     action: Literal["loaded", "unchanged"]
@@ -76,6 +91,7 @@ class BuildingLoadResult:
     polygons: int
     points: int
     without_mesh_block: int
+    registered: bool = False
 
 
 def _partition(version_id: int) -> str:
@@ -131,6 +147,8 @@ def _summarise(
     conn: psycopg.Connection[Any],
     action: Literal["loaded", "unchanged"],
     version_id: int,
+    *,
+    registered: bool = False,
 ) -> BuildingLoadResult:
     row = conn.execute(
         sql.SQL(
@@ -149,6 +167,7 @@ def _summarise(
         polygons=row[1],
         points=row[2],
         without_mesh_block=row[3],
+        registered=registered,
     )
 
 
@@ -218,18 +237,61 @@ def _replace_partition(conn: psycopg.Connection[Any], version_id: int) -> None:
         )
 
 
+def _register_explicit(
+    conn: psycopg.Connection[Any],
+    *,
+    pbf: Path,
+    digest: str,
+    version_id: int,
+    extract_date: datetime.date | None,
+) -> None:
+    """Register an unregistered file under `version_id`, then advance the sequence."""
+    if extract_date is None:
+        raise BuildingLoadError(
+            f"{pbf.name} is not registered in ref.building_version; "
+            "pass --extract-date to register it under the given version id"
+        )
+    taken = conn.execute(
+        "SELECT 1 FROM ref.building_version WHERE version_id = %s", (version_id,)
+    ).fetchone()
+    if taken is not None:
+        raise BuildingLoadError(
+            f"building version {version_id} already exists for a different file"
+        )
+    conn.execute(
+        "INSERT INTO ref.building_version"
+        " (version_id, extract_date, source_sha256, filtered_sha256)"
+        " OVERRIDING SYSTEM VALUE VALUES (%s, %s, %s, %s)",
+        (version_id, extract_date, UNKNOWN_SOURCE_SHA256, digest),
+    )
+    conn.execute(
+        "SELECT setval(pg_get_serial_sequence('ref.building_version', 'version_id'),"
+        " (SELECT max(version_id) FROM ref.building_version))"
+    )
+
+
 def load_buildings(
-    dsn: str, *, pbf: Path, ogr2ogr: str | None = None
+    dsn: str,
+    *,
+    pbf: Path,
+    ogr2ogr: str | None = None,
+    version_id: int | None = None,
+    extract_date: datetime.date | None = None,
 ) -> BuildingLoadResult:
-    """Load a registered, filtered buildings PBF into `ref.building`.
+    """Load a filtered buildings PBF into `ref.building`.
 
     Args:
         dsn: libpq connection string of the database.
         pbf: The filtered PBF that `ref fetch-osm` produced.
         ogr2ogr: Path or name of the ogr2ogr executable; defaults to `ogr2ogr`.
+        version_id: Load the file under this id. A registered file must already
+            have it; an unregistered file is registered under it.
+        extract_date: Extract date for a row registered by this call; required
+            then, ignored otherwise.
 
     Raises:
-        BuildingLoadError: The file is missing or not in `ref.building_version`.
+        BuildingLoadError: The file is missing, or not registered and not
+            registrable under `version_id`, or registered under another id.
         OgrError: ogr2ogr is missing or a layer failed to stage.
     """
     if not pbf.is_file():
@@ -244,12 +306,30 @@ def load_buildings(
                 " WHERE filtered_sha256 = %s ORDER BY version_id DESC LIMIT 1",
                 (digest,),
             ).fetchone()
+            registered = False
             if row is None:
-                raise BuildingLoadError(
-                    f"{pbf.name} is not registered in ref.building_version; "
-                    "run `ref fetch-osm` first"
+                if version_id is None:
+                    raise BuildingLoadError(
+                        f"{pbf.name} is not registered in ref.building_version; "
+                        "run `ref fetch-osm` first"
+                    )
+                _register_explicit(
+                    conn,
+                    pbf=pbf,
+                    digest=digest,
+                    version_id=version_id,
+                    extract_date=extract_date,
                 )
-            version_id, row_count = row
+                registered = True
+                row_count = None
+            else:
+                found, row_count = row
+                if version_id is not None and found != version_id:
+                    raise BuildingLoadError(
+                        f"{pbf.name} is registered as building version {found}, "
+                        f"not {version_id}"
+                    )
+                version_id = found
             if row_count is not None:
                 logger.info("buildings version %d is already loaded", version_id)
                 return _summarise(conn, "unchanged", version_id)
@@ -273,7 +353,7 @@ def load_buildings(
                             sql.Identifier(STAGE_SCHEMA, table)
                         )
                     )
-            result = _summarise(conn, "loaded", version_id)
+            result = _summarise(conn, "loaded", version_id, registered=registered)
         finally:
             _lock(conn, acquire=False)
     finally:

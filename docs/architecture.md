@@ -206,7 +206,7 @@ The command line is `fire-exposure`, built by `src/fire_exposure/cli/__init__.py
 | `fire-exposure ref fetch-abs` | Estimate the ABS download size, then land and log the files. |
 | `fire-exposure ref fetch-osm` | Resolve the latest Australia extract, then land and log its buildings. |
 | `fire-exposure ref load-abs` | Load ABS mesh blocks, counts and Postal Areas into `ref`. |
-| `fire-exposure ref load-osm` | Load the OSM buildings file into a per-version `ref.building` partition. |
+| `fire-exposure ref load-osm` | Load the OSM buildings file into a per-version `ref.building` partition. `--version-id N --extract-date D` registers an unregistered landed file under id N, for a restore. |
 
 Config files, all in `src/fire_exposure/`:
 
