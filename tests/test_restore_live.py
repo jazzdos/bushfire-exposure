@@ -13,14 +13,17 @@ database (deploy/backup/restore-test.sh), then a ref reload, then
 
 Answer, scenario A (restore into an empty database with only postgis):
 
-- pg_restore exits 1 with 4 error blocks and "errors ignored on restore: 4".
-  The view's error is `relation "ref.building_version" does not exist` and the
+- pg_restore exits 1 with 6 error blocks and "errors ignored on restore: 6".
+  Each view's error is `relation "ref.building_version" does not exist` and the
   three foreign keys' errors are `schema "ref" does not exist`. Every block
-  mentions ref, so restore-test.sh tolerates them. The 4 failed objects are the
-  view mart.exposure_current and the three foreign keys listed below.
+  mentions ref, so restore-test.sh tolerates them. The 6 failed objects are the
+  views mart.exposure_current, mart.exposure_first_reported and
+  mart.exposure_latest and the three foreign keys listed below. Before
+  migration 7301 only mart.exposure_current read ref, so the count was 4; 7301
+  made the two history views read ref.building_version.
 - Missing after pg_restore, and does `fire-exposure migrate` recreate it. The
   answer is no for every line, because meta.schema_migrations is in the dump
-  and lists all 13 migrations as applied, so migrate prints "no migrations to
+  and lists all 14 migrations as applied, so migrate prints "no migrations to
   apply":
   - ref schema: ref
   - ref tables: ref.abs_edition, ref.building (partitioned), ref.building_v1
@@ -29,8 +32,9 @@ Answer, scenario A (restore into an empty database with only postgis):
     ref.static_heat_source. Their indexes, primary keys, unique and check
     constraints go with them, and so does the sequence
     ref.building_version_version_id_seq.
-  - views: ref.building_current and mart.exposure_current. Only
-    mart.exposure_current is a pg_restore error; ref.building_current is
+  - views: ref.building_current, mart.exposure_current,
+    mart.exposure_first_reported and mart.exposure_latest. Only the three mart
+    views are pg_restore errors; ref.building_current is
     missing because the schema is, with no error.
   - foreign keys: mart.exposure_computed.exposure_computed_building_version_id_fkey,
     mart.exposure_history.exposure_history_building_version_id_fkey,
@@ -144,7 +148,7 @@ ROW_COUNTS_SQL: Final = BACKUP_DIR / "row-counts.sql"
 INVENTORY_FILE: Final = BACKUP_DIR / "inventory.sql"
 SCRIPT_FILES: Final = ("restore-test.sh", "row-counts.sql", "inventory.sql")
 SCHEMAS: Final = ("ref", "meta", "core", "mart")
-MIGRATION_COUNT: Final = 13
+MIGRATION_COUNT: Final = 14
 
 EXPECTED_REF_RELATIONS: Final = frozenset(
     {
@@ -161,6 +165,13 @@ EXPECTED_REF_RELATIONS: Final = frozenset(
     }
 )
 MART_VIEW_FAILED: Final = "view mart.exposure_current"
+MART_VIEWS_FAILED: Final = frozenset(
+    {
+        MART_VIEW_FAILED,
+        "view mart.exposure_first_reported",
+        "view mart.exposure_latest",
+    }
+)
 MART_FOREIGN_KEYS: Final = frozenset(
     {
         "constraint foreign key mart.exposure_computed."
@@ -171,7 +182,7 @@ MART_FOREIGN_KEYS: Final = frozenset(
         "exposure_history_version_building_version_id_fkey",
     }
 )
-MART_OBJECTS_MISSING: Final = MART_FOREIGN_KEYS | {MART_VIEW_FAILED}
+MART_OBJECTS_MISSING: Final = MART_FOREIGN_KEYS | MART_VIEWS_FAILED
 # Tables the source must hold rows in, so a restore that drops data is caught.
 SEEDED_TABLES: Final = (
     "ref.abs_edition",
@@ -561,7 +572,7 @@ def migrated_scratch(database: str) -> str:
     dsn = dsn_for(database)
     migrated = invoke("migrate", "--dsn", dsn)
     assert migrated.exit_code == 0, migrated.output
-    assert migrated.output.splitlines()[-1].startswith("applied 7201 ")
+    assert migrated.output.splitlines()[-1].startswith("applied 7301 ")
     return dsn
 
 
@@ -572,23 +583,30 @@ def test_source_inventory_covers_every_object_kind_and_the_seeded_rows(
     assert set(OBJECT_KINDS) <= kinds
     assert source.version_id == 1
     assert EXPECTED_REF_RELATIONS <= source.inventory
-    assert MART_VIEW_FAILED in source.inventory
+    assert MART_VIEWS_FAILED <= source.inventory
     assert MART_FOREIGN_KEYS <= source.inventory
     for table, expected in SOURCE_ROW_COUNTS.items():
         assert source.counts[table] == expected, table
 
 
-def test_restore_into_empty_database_reports_four_ref_errors(source: Source) -> None:
+def test_restore_into_empty_database_reports_six_ref_errors(source: Source) -> None:
     with scratch_database() as database:
         result = restore(source.dump, database)
 
         assert result.returncode == 1
-        assert "errors ignored on restore: 4" in result.stderr
-        assert len(result.errors) == 4
+        assert "errors ignored on restore: 6" in result.stderr
+        assert len(result.errors) == 6
         assert all(block.mentions_ref for block in result.errors)
-        view_error, *foreign_key_errors = result.errors
-        assert 'relation "ref.building_version" does not exist' in view_error.text
-        assert "CREATE VIEW mart.exposure_current" in view_error.text
+        view_errors = [b for b in result.errors if "CREATE VIEW" in b.text]
+        foreign_key_errors = [b for b in result.errors if "CREATE VIEW" not in b.text]
+        assert len(view_errors) == 3
+        for view in MART_VIEWS_FAILED:
+            name = view.removeprefix("view ")
+            assert any(f"CREATE VIEW {name} " in block.text for block in view_errors)
+        assert all(
+            'relation "ref.building_version" does not exist' in block.text
+            for block in view_errors
+        )
         assert len(foreign_key_errors) == 3
         assert all(
             'schema "ref" does not exist' in block.text for block in foreign_key_errors
@@ -598,7 +616,7 @@ def test_restore_into_empty_database_reports_four_ref_errors(source: Source) -> 
             assert constraint.rsplit(".", 1)[1] in failed
 
 
-def test_restore_into_empty_database_misses_the_ref_schema_and_four_mart_objects(
+def test_restore_into_empty_database_misses_the_ref_schema_and_six_mart_objects(
     source: Source,
 ) -> None:
     with scratch_database() as database:
@@ -912,7 +930,7 @@ def test_inventory_sql_flags_only_ref_dependent_objects(source: Source) -> None:
     flagged = {line for line in lines if line.endswith(" ref")}
     assert flagged == {
         *(f"constraint {name} ref" for name in mart_foreign_key_names()),
-        "view mart.exposure_current ref",
+        *(f"{view} ref" for view in sorted(MART_VIEWS_FAILED)),
     }
     assert all(line.endswith((" ref", " -")) for line in lines)
     assert not any(line.split(" ")[1].startswith("ref.") for line in lines)
@@ -928,11 +946,11 @@ def test_restore_test_passes_the_ordinary_nightly_case(
     done, _ = run_restore_test(script, source, tmp_path, source.dump)
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "4 tolerated pg_restore errors mentioning ref" in done.stdout
+    assert "6 tolerated pg_restore errors mentioning ref" in done.stdout
     inventory_line = next(
         line for line in done.stdout.splitlines() if "restore-test: inventory" in line
     )
-    assert "0 missing, 4 tolerated" in inventory_line
+    assert "0 missing, 6 tolerated" in inventory_line
     assert last_line(done.stdout).startswith(
         "restore-test: PASS dump source.dump, basis live"
     )
@@ -972,11 +990,12 @@ def test_restore_test_fails_when_a_restored_view_is_missing(
 
     assert done.returncode != 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()
-    assert "  missing view mart.exposure_current" in lines
+    for view in sorted(MART_VIEWS_FAILED):
+        assert f"  missing {view}" in lines
     for name in mart_foreign_key_names():
         assert f"  missing constraint {name}" in lines
     assert last_line(done.stdout).startswith("restore-test: FAIL")
-    assert "4 objects missing" in last_line(done.stdout)
+    assert "6 objects missing" in last_line(done.stdout)
 
 
 def test_restore_test_rejects_a_missing_prep_sql_file(

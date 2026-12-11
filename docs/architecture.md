@@ -163,7 +163,7 @@ PostGIS 17 runs two databases, `dagster` for Dagster's own storage and `exposure
 
 `ref.building` is a parent table with `PARTITION BY LIST (version_id)` and no index. The loader creates one child per OSM extract, named `ref.building_v<N>` where N is the `version_id` in `ref.building_version`, builds its GiST index after the bulk insert and sets `row_count` last. Earlier children are kept, so old versions stay queryable. `ref.building_current` shows the newest version whose `row_count` is set. The children are created at run time and are not in any migration.
 
-`mart.exposure_daily` holds one row per date, filter profile, building version, Postal Area and radius. `mart.exposure_current` shows profile `default` under the newest building version computed for each date. The history tables keep each distinct version of a date: `mart.exposure_first_reported` is version 1, what was reported on the day, and `mart.exposure_latest` is the highest version, the final answer.
+`mart.exposure_daily` holds one row per date, filter profile, building version, Postal Area and radius. `mart.exposure_current` shows profile `default` under the newest building version computed for each date. The history tables keep each distinct version of a date. `mart.exposure_first_reported` and `mart.exposure_latest` show profile `default` only, with one building version per date (`7301_first_reported_latest_views`). First reported takes the building version of the date's earliest `computed_at` at its lowest version, what was reported on the day. Latest takes the newest building version, ordered as `mart.exposure_current` orders them, at its highest version, the final answer. Both views read `ref.building_version`.
 
 Append-only triggers exist on `mart.exposure_history`, `mart.exposure_history_version`, `meta.fetch_log` and `meta.verify`. The mart pair use the function `mart.exposure_history_refuse()`. The meta pair use `meta.append_only_refuse()`, added by `7201_meta_append_only`. All four refuse UPDATE, DELETE and TRUNCATE, and they fire for a superuser.
 
@@ -184,6 +184,7 @@ Migrations, in order:
 | `3001_verify` | `meta.verify` and `meta.verify_latest`. |
 | `3801_hotspot_brightness` | Brightness temperature columns on `core.hotspot`. |
 | `7201_meta_append_only` | Append-only triggers on `meta.fetch_log` and `meta.verify`. |
+| `7301_first_reported_latest_views` | Restricts `mart.exposure_first_reported` and `mart.exposure_latest` to profile `default` and one building version per date. |
 
 ## CLI and config
 

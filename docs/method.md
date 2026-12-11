@@ -151,7 +151,7 @@ The history keeps every distinct result of a key:
 - An empty result is a version with zero rows, so a recompute that finds nothing is recorded.
 - The history tables refuse updates, deletes and truncation through triggers.
 
-`mart.exposure_first_reported` shows the lowest version and `mart.exposure_latest` shows the highest version, each per (date, filter profile, building version) key and for every filter profile (`src/fire_exposure/sql/migrations/1801_exposure_history.sql`). Neither view is filtered to profile `default` or to one building version. When a new building version is loaded, a date recomputed under it starts again at version 1, so the first-reported view then holds a second version 1 for that date that was not reported on the day. To get the figure reported on the day, filter `mart.exposure_history_version` to profile `default` and take the earliest `computed_at` for the date, then read that version's rows from `mart.exposure_history`.
+`mart.exposure_first_reported` and `mart.exposure_latest` show filter profile `default` only, with one building version per date (`src/fire_exposure/sql/migrations/7301_first_reported_latest_views.sql`, approved 2026-12-11; `1801_exposure_history.sql` first created them without these limits). First reported takes the building version of the date's header in `mart.exposure_history_version` with the earliest `computed_at` and shows its lowest version, the figure reported on the day. Latest takes the newest building version, ordered by extract date and then version id as `mart.exposure_current` orders them, and shows its highest version. When a new building version is loaded, a date recomputed under it starts again at version 1 under the new key. First reported keeps showing the building version first computed for the date, and latest moves to the new one.
 
 Versions arise as follows:
 
@@ -159,7 +159,7 @@ Versions arise as follows:
 - `DAILY_LOOKBACK` is 5 in the same file. Each tick requests the five previous UTC dates, so each date is recomputed on five ticks in a row. The next four ticks re-pull the date and add a version when its NRT rows changed.
 - SP replaces NRT months later, which can add another version.
 - A rebuilt mask adds a version to each date whose result it changes.
-- A monthly OSM load (`osm_monthly`, the 3rd of the month) can add a building version, and the lookback then computes up to five recent dates under the new key, each starting at version 1.
+- A monthly OSM load (`osm_monthly`, the 3rd of the month) can add a building version, and the lookback then computes up to five recent dates under the new key, each starting at version 1 under that key. The new building version's rows show in `mart.exposure_latest` and `mart.exposure_current`, not in `mart.exposure_first_reported`.
 
 A rerun on the same bytes gives the same hash and adds nothing. On 2026-11-23 the mask rebuild added a version to 368 of 371 dates and left 3 on version 1 ([ops log](ops-log.md#2026-11-23-static-heat-source-mask-built-and-mart-recomputed)).
 
