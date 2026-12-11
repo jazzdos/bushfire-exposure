@@ -90,6 +90,21 @@ which is the ordinary nightly case. With a ref schema present, B2 (no building
 version) and B3 (shifted version id) lose the three mart foreign keys and now
 fail the check, as does a restore that loses the view mart.exposure_current.
 
+2026-12-11 (st-e9eb): B4, a route for a source whose building version id is not
+1. `shifted_source` is a source database whose building version id is 2 (the
+B3 shift applied before the seed). On a scratch database that has been migrated
+and had `ref load-abs`, `fire-exposure ref load-osm --pbf <file> --version-id 2
+--extract-date 2026-11-01` registers the unregistered file under id 2 and loads
+ref.building_v2. A following `pg_restore --clean --if-exists` then exits 0 with
+empty stderr, keeps all three mart foreign keys, and the non-ref inventory and
+the row counts equal the source's. The ref part of the inventory is not
+compared: the test helpers name the geometry index building_v2_geom_gist and
+the loader names it building_v2_geom_idx. The negative case loads the same
+file as version 1 (`--version-id 1`) and the restore of the id-2 source then
+returns 3 errors and loses the 3 foreign keys, so the id given to load-osm must
+equal the id in the mart. Part B step 5 of the restore-local runbook uses
+`--version-id`.
+
 The tests skip when docker or the fire-exposure-testdb container is not
 available (CI uses a service container under another name) or when
 FIRE_EXPOSURE_TEST_DSN points at another server.
@@ -497,14 +512,22 @@ def seed_dumped_schemas(conn: psycopg.Connection[Any]) -> None:
     compute_exposure(conn, eh.start_run(conn), eh.DAY)
 
 
-@pytest.fixture(scope="module")
-def source(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Source]:
-    """Seed a source database and dump it exactly as backup.sh does."""
+def build_source(
+    tmp_path_factory: pytest.TempPathFactory, *, shift_version_id: bool
+) -> Iterator[Source]:
+    """Seed a source database and dump it exactly as backup.sh does.
+
+    With `shift_version_id` a first building version is added and removed before
+    the seed, so the fixture's building version gets id 2, as in case B3.
+    """
     require_container()
     dump = tmp_path_factory.mktemp("restore_live") / "source.dump"
     with fresh_database(admin_dsn()) as dsn:
         conn = eh.migrated(dsn)
         try:
+            if shift_version_id:
+                eh.add_building_version(conn, date(2026, 10, 1))
+                conn.execute("DELETE FROM ref.building_version")
             version_id = seed_ref(conn, dsn)
             seed_dumped_schemas(conn)
         finally:
@@ -519,6 +542,18 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Source]:
         for table in SEEDED_TABLES:
             assert table_count(dsn, table) > 0, table
         yield Source(dump, database, object_inventory(dsn), row_counts(dsn), version_id)
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Source]:
+    """A source database whose building version id is 1."""
+    yield from build_source(tmp_path_factory, shift_version_id=False)
+
+
+@pytest.fixture(scope="module")
+def shifted_source(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Source]:
+    """A source database whose building version id is 2."""
+    yield from build_source(tmp_path_factory, shift_version_id=True)
 
 
 def migrated_scratch(database: str) -> str:
@@ -737,6 +772,92 @@ def test_restore_clean_with_a_shifted_building_version_id_loses_foreign_keys(
         missing = source.inventory - object_inventory(dsn)
         assert {item for item in missing if " ref." not in item} == MART_FOREIGN_KEYS
         assert row_counts(dsn) == source.counts
+
+
+def non_ref(inventory: frozenset[str]) -> frozenset[str]:
+    """The items that are neither the ref schema nor an object inside it."""
+    return frozenset(
+        item for item in inventory if item != "schema ref" and " ref." not in item
+    )
+
+
+def load_osm_fixture(dsn: str, tmp_path: Path, version_id: int) -> Any:
+    """`ref load-osm` of the fixture PBF under an explicit building version id."""
+    return invoke(
+        "ref",
+        "load-osm",
+        "--dsn",
+        dsn,
+        "--pbf",
+        str(filtered_pbf(tmp_path)),
+        "--version-id",
+        str(version_id),
+        "--extract-date",
+        "2026-11-01",
+    )
+
+
+def building_version_ids(dsn: str) -> list[int]:
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT version_id FROM ref.building_version ORDER BY version_id"
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def test_restore_route_with_explicit_version_id_keeps_foreign_keys_when_the_source_id_is_not_1(  # noqa: E501  # the case names its route
+    shifted_source: Source, tmp_path: Path
+) -> None:
+    assert shifted_source.version_id == 2
+    with scratch_database() as database:
+        dsn = migrated_scratch(database)
+        loaded_abs = invoke("ref", "load-abs", "--dsn", dsn, *fixture_options())
+        assert loaded_abs.exit_code == 0, loaded_abs.output
+        loaded = load_osm_fixture(dsn, tmp_path, shifted_source.version_id)
+        assert loaded.exit_code == 0, loaded.output
+        assert "registered building version 2" in loaded.output.splitlines()[0]
+        assert building_version_ids(dsn) == [2]
+
+        result = restore(shifted_source.dump, database, "--clean", "--if-exists")
+
+        assert result.returncode == 0, result.stderr
+        assert result.stderr == ""
+        assert result.errors == []
+        restored = object_inventory(dsn)
+        assert MART_FOREIGN_KEYS <= restored
+        # The ref objects differ in name (the test helpers name the geometry
+        # index building_v2_geom_gist, the loader building_v2_geom_idx), and
+        # restore --clean touches only meta, core and mart.
+        assert non_ref(restored) == non_ref(shifted_source.inventory)
+        assert row_counts(dsn) == shifted_source.counts
+        assert building_version_ids(dsn) == [2]
+
+
+def test_restore_route_without_explicit_version_id_registers_id_1_and_loses_foreign_keys(  # noqa: E501  # the case names its route
+    shifted_source: Source, tmp_path: Path
+) -> None:
+    with scratch_database() as database:
+        dsn = migrated_scratch(database)
+        loaded_abs = invoke("ref", "load-abs", "--dsn", dsn, *fixture_options())
+        assert loaded_abs.exit_code == 0, loaded_abs.output
+        loaded = load_osm_fixture(dsn, tmp_path, 1)
+        assert loaded.exit_code == 0, loaded.output
+        assert "registered building version 1" in loaded.output.splitlines()[0]
+        assert building_version_ids(dsn) == [1]
+
+        result = restore(shifted_source.dump, database, "--clean", "--if-exists")
+
+        assert result.returncode == 1
+        assert "errors ignored on restore: 3" in result.stderr
+        assert len(result.errors) == 3
+        assert all(
+            "Key (building_version_id)=(2) is not present" in block.text
+            for block in result.errors
+        )
+        missing = shifted_source.inventory - object_inventory(dsn)
+        assert MART_FOREIGN_KEYS <= missing
+        assert {item for item in missing if " ref." not in item} == MART_FOREIGN_KEYS
+        assert row_counts(dsn) == shifted_source.counts
 
 
 def test_error_blocks_flag_only_blocks_that_mention_ref() -> None:

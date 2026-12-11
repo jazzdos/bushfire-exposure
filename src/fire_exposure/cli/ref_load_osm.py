@@ -1,5 +1,6 @@
 """The `ref load-osm` command: load a filtered OSM buildings PBF into `ref.building`."""
 
+import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -54,6 +55,21 @@ def register(app: typer.Typer) -> None:
             Path | None,
             typer.Option(help="Filtered buildings PBF; default: newest landed."),
         ] = None,
+        version_id: Annotated[
+            int | None,
+            typer.Option(
+                min=1,
+                help="Load the file under this building version id; registers an "
+                "unregistered file (needs --extract-date), e.g. after a restore.",
+            ),
+        ] = None,
+        extract_date: Annotated[
+            str | None,
+            typer.Option(
+                help="Extract date YYYY-MM-DD for a file registered by "
+                "--version-id; requires --version-id."
+            ),
+        ] = None,
         dsn: Annotated[
             str | None,
             typer.Option(
@@ -67,11 +83,28 @@ def register(app: typer.Typer) -> None:
             raise _fail(
                 "a database DSN is required: pass --dsn or set FIRE_EXPOSURE_DSN", 2
             )
+        if extract_date is not None and version_id is None:
+            raise _fail("--extract-date requires --version-id", 2)
+        parsed_date: datetime.date | None = None
+        if extract_date is not None:
+            try:
+                parsed_date = datetime.date.fromisoformat(extract_date)
+            except ValueError as exc:
+                raise _fail(
+                    f"--extract-date must be YYYY-MM-DD, got {extract_date!r}", 2
+                ) from exc
         pbf_path = _resolve(pbf, Paths.from_env().raw)
         try:
-            result = load_buildings(dsn, pbf=pbf_path)
+            result = load_buildings(
+                dsn, pbf=pbf_path, version_id=version_id, extract_date=parsed_date
+            )
         except (BuildingLoadError, OgrError, psycopg.Error) as exc:
             raise _fail(str(exc), 1) from exc
+        if result.registered:
+            typer.echo(
+                f"registered building version {result.version_id} "
+                "(source digest unknown)"
+            )
         typer.echo(f"{result.action} building version {result.version_id}")
         typer.echo(
             f"buildings: {result.row_count} "

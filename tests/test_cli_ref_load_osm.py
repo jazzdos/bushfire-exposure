@@ -164,3 +164,86 @@ def test_unregistered_pbf_exits_1_and_creates_no_partition(
         "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ref.building'::regclass"
     ).fetchone()
     assert partitions == (0,)
+
+
+@pytest.mark.db
+def test_explicit_id_registers_and_loads_an_unregistered_file(
+    db_dsn: str, tmp_path: Path
+) -> None:
+    prepared(db_dsn)
+    pbf = filtered_pbf(tmp_path)
+    args = [
+        "ref",
+        "load-osm",
+        "--pbf",
+        str(pbf),
+        "--version-id",
+        "3",
+        "--extract-date",
+        "2026-11-19",
+        "--dsn",
+        db_dsn,
+    ]
+    first = CliRunner().invoke(build_app(), args)
+    assert first.exit_code == 0, first.output
+    assert first.output.splitlines() == [
+        "registered building version 3 (source digest unknown)",
+        "loaded building version 3",
+        *LOADED_LINES[1:],
+    ]
+    again = CliRunner().invoke(build_app(), args)
+    assert again.exit_code == 0, again.output
+    assert again.output.splitlines() == [
+        "unchanged building version 3",
+        *LOADED_LINES[1:],
+    ]
+
+
+@pytest.mark.db
+def test_explicit_id_without_extract_date_exits_1(db_dsn: str, tmp_path: Path) -> None:
+    prepared(db_dsn)
+    pbf = filtered_pbf(tmp_path)
+    result = CliRunner().invoke(
+        build_app(),
+        ["ref", "load-osm", "--pbf", str(pbf), "--version-id", "3", "--dsn", db_dsn],
+    )
+    assert result.exit_code == 1
+    assert "--extract-date" in result.output
+
+
+def test_extract_date_without_version_id_exits_2(tmp_path: Path) -> None:
+    result = CliRunner().invoke(
+        build_app(),
+        [
+            "ref",
+            "load-osm",
+            "--pbf",
+            str(tmp_path),
+            "--extract-date",
+            "2026-11-19",
+            "--dsn",
+            "postgresql://u@h/d",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--extract-date requires --version-id" in result.output
+
+
+def test_unparseable_extract_date_exits_2(tmp_path: Path) -> None:
+    result = CliRunner().invoke(
+        build_app(),
+        [
+            "ref",
+            "load-osm",
+            "--pbf",
+            str(tmp_path),
+            "--version-id",
+            "3",
+            "--extract-date",
+            "19/11/2026",
+            "--dsn",
+            "postgresql://u@h/d",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "--extract-date" in result.output
