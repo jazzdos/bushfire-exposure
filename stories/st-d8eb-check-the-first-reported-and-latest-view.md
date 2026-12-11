@@ -5,7 +5,7 @@ type: bug
 priority: P3
 depends_on: []
 discovered_from: st-d96e
-touches: [tests/test_first_reported_views.py, src/fire_exposure/sql/migrations/7301_first_reported_latest_views.sql, tests/test_restore_live.py, docs/method.md, docs/architecture.md, docs/walkthroughs/73-first-reported-views.md]
+touches: [.agents/shousper-stories/config.json, docs/architecture.md, docs/method.md, docs/runbooks/restore-local.md, docs/walkthroughs/73-first-reported-views.md, docs/walkthroughs/80-story-gate-defaults.md, src/fire_exposure/sql/migrations/7301_first_reported_latest_views.sql, stories/st-191c-ship-the-off-site-sync-and-confirm-the-f.md, stories/st-9fcb-give-task-and-spike-stories-the-test-and.md, stories/st-d8eb-check-the-first-reported-and-latest-view.md, stories/st-e9eb-keep-building-version-ids-stable-across.md, tests/test_first_reported_views.py, tests/test_restore_live.py, tests/test_story_gate_defaults.py]
 exclusive: false
 created: 2026-12-10
 updated: 2026-12-11
@@ -62,6 +62,9 @@ Found while writing docs/method.md (st-d96e, walkthrough 69 Findings). mart.expo
 ## Implementation Notes
 
 - 2026-12-11T02:28:22.074Z: Jarrod approved option (a) on 2026-12-11 at 02:28Z: add a new migration that restricts mart.exposure_first_reported and mart.exposure_latest to filter_profile 'default'; first-reported takes the first building version of each date (earliest computed_at) and latest takes the newest building version; flip the pinned characterisation tests on purpose; update the docs/method.md paragraph. Addition approved with it: a db-marked test that mart.exposure_latest returns the same figures as mart.exposure_current for each date. Applied migrations are never edited.
+- 2026-12-11T03:08:53.741Z: Lease heartbeat: st-d8eb work running in the orchestrator session.
+- 2026-12-11T03:31:35.676Z: Built by build-flow wf_8c0467be-991, committed f51a665 on top of the rebased repro commit c77cdf0. Final verification: pytest 1777 passed, 1 skipped, 3 deselected (includes the db-marked tests/test_restore_live.py); ruff check, ruff format --check and mypy clean. scripts/scan-identity on the tree prints nothing. Migration 7301_first_reported_latest_views makes both views read ref.building_version, so a restore without ref now tolerates 6 ref-dependent objects instead of 4; docs/runbooks/restore-local.md and tests/test_restore_live.py say so. scripts/scan-identity --history prints one line, from main commit ff4ea26 (a board update that holds this story's first recorded plan with an absolute worktree path), not from this branch's commits. The plan was re-recorded with a relative path and the history rewrite is filed as exclusive story st-9c33 under Jarrod's standing st-5344 answer; it can run once no story is in progress.
+- 2026-12-11T03:48:54.061Z: Lease heartbeat: st-d8eb work running in the orchestrator session.
 
 ## Questions
 

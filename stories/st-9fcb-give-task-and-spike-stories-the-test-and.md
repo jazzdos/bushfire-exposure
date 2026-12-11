@@ -53,5 +53,6 @@ Run `story show` on the task story and the spike story from the main checkout an
 ## Implementation Notes
 
 - 2026-12-11T01:20:25.199Z: Acceptance lines 1 and 2 are one criterion that the CLI split at a comma (list flags are comma-separated): config.json defaults gives task and spike the same gates as feature, bug and chore, namely test and lint.
+- 2026-12-11T02:59:52.655Z: AC 4 check after merge: story show prints the story file and lists gates only when a story has a gates override in its frontmatter, so it cannot show defaults. Checked instead with the CLI's own resolveGates (stories 0.6.0 lib/gates.mjs) against main's config.json at ff4ea26: type task gives [test, lint], type spike with no override gives [test, lint], epic gives []. story done st-9fcb itself ran test and lint, both passed.
 
 ## Questions
