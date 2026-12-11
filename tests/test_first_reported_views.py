@@ -1,14 +1,14 @@
-"""Characterisation of mart.exposure_first_reported and mart.exposure_latest.
+"""Tests for mart.exposure_first_reported and mart.exposure_latest.
 
-The views group by (utc_date, filter_profile, building_version_id) over
-mart.exposure_history_version and filter on neither profile nor building
-version. These tests pin that behaviour as it is today, until Jarrod decides
-whether to restrict the views. A later restricting migration should flip the
-affected assertions deliberately.
+Migration 7301 (approved 2026-12-11) restricts both views to filter profile
+default. First reported takes the building version of each date with the
+earliest computed_at, at its lowest version_no. Latest takes the newest
+building version, ordered as mart.exposure_current orders it, at its highest
+version_no. The converted tests below assert that approved behaviour.
 """
 
 import dataclasses
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -66,77 +66,75 @@ def _figure(rows: list[tuple[Any, ...]], version_id: int) -> set[tuple[Any, ...]
     return {r[3:] for r in rows if r[0] == version_id}
 
 
-@pytest.mark.db
-def test_first_reported_has_a_figure_not_reported_on_the_day(
+def _on_the_day(
     conn: psycopg.Connection[Any],
-) -> None:
-    """Pin current behaviour: first_reported shows a figure not reported on the day.
-
-    This holds until Jarrod decides whether to restrict the views. A later
-    restricting migration should flip these assertions deliberately.
-    """
-    v1, v2 = _across_version_change(conn)
+) -> tuple[int, set[tuple[Any, ...]]]:
+    """Return the building version and figure of the earliest default header."""
     header = conn.execute(
-        "SELECT utc_date, filter_profile, building_version_id, version_no, "
-        "computed_at FROM mart.exposure_history_version "
+        "SELECT building_version_id, version_no FROM mart.exposure_history_version "
         "WHERE utc_date = %s AND filter_profile = 'default' "
         "ORDER BY computed_at LIMIT 1",
         (DAY,),
     ).fetchone()
     assert header is not None
-    on_the_day = conn.execute(
-        f"SELECT {FIGURE}, building_version_id FROM mart.exposure_history "  # noqa: S608
+    rows = conn.execute(
+        f"SELECT {FIGURE} FROM mart.exposure_history "  # noqa: S608
         "WHERE utc_date = %s AND filter_profile = 'default' "
         "AND building_version_id = %s AND version_no = %s",
-        (DAY, header[2], header[3]),
+        (DAY, header[0], header[1]),
     ).fetchall()
-    assert on_the_day
-    assert {r[3] for r in on_the_day} == {v1}
-
-    first = _view_rows(conn, "mart.exposure_first_reported", "default")
-    assert {r[0] for r in first} == {v1, v2}
-    assert {r[2] for r in first} == {1}
-    assert _figure(first, v1) == {r[:3] for r in on_the_day}
-    assert _figure(first, v1) != _figure(first, v2)
-
-    later = conn.execute(
-        "SELECT count(*) FROM mart.exposure_history WHERE utc_date = %s "
-        "AND building_version_id = %s AND computed_at > %s",
-        (DAY, v2, header[4]),
-    ).fetchone()
-    total = conn.execute(
-        "SELECT count(*) FROM mart.exposure_history WHERE utc_date = %s "
-        "AND building_version_id = %s",
-        (DAY, v2),
-    ).fetchone()
-    assert later is not None and total is not None
-    assert total[0] > 0
-    assert later[0] == total[0]
+    assert rows
+    return header[0], set(rows)
 
 
 @pytest.mark.db
-def test_latest_returns_one_set_per_building_version(
+def test_first_reported_is_the_figure_reported_on_the_day(
     conn: psycopg.Connection[Any],
 ) -> None:
-    """Pin current behaviour: latest is one set per building version, not per date.
+    """After a building version change, first_reported is still the on-the-day figure.
 
-    mart.exposure_current, by contrast, returns the newest building version
-    only. A later restricting migration should flip the latest assertion.
+    Migration 7301 (approved 2026-12-11) keeps only the building version of the
+    header with the earliest computed_at, at its version_no 1.
     """
     v1, v2 = _across_version_change(conn)
-    latest = _view_rows(conn, "mart.exposure_latest", "default")
-    assert {r[0] for r in latest} == {v1, v2}
-    current = conn.execute(
-        "SELECT DISTINCT building_version_id FROM mart.exposure_current "
-        "WHERE utc_date = %s",
-        (DAY,),
-    ).fetchall()
-    assert [r[0] for r in current] == [v2]
+    version, on_the_day = _on_the_day(conn)
+    assert version == v1
+
+    first = _view_rows(conn, "mart.exposure_first_reported")
+    assert {r[0] for r in first} == {v1}
+    assert {r[1] for r in first} == {"default"}
+    assert {r[2] for r in first} == {1}
+    assert _figure(first, v1) == on_the_day
+    assert _figure(first, v1) != _figure(
+        _view_rows(conn, "mart.exposure_history", "default"), v2
+    )
 
 
 @pytest.mark.db
-def test_views_include_every_profile(conn: psycopg.Connection[Any]) -> None:
-    """Pin current behaviour: both views return rows for every filter profile."""
+def test_latest_returns_only_the_newest_building_version(
+    conn: psycopg.Connection[Any],
+) -> None:
+    """Latest returns the newest building version only, as exposure_current does.
+
+    Migration 7301 (approved 2026-12-11) orders building versions by
+    extract_date then version_id, as mart.exposure_current does.
+    """
+    v1, v2 = _across_version_change(conn)
+    latest = _view_rows(conn, "mart.exposure_latest")
+    assert {r[0] for r in latest} == {v2}
+    current = conn.execute(
+        f"SELECT {FIGURE} FROM mart.exposure_current WHERE utc_date = %s", (DAY,)
+    ).fetchall()
+    assert current
+    assert _figure(latest, v2) == set(current)
+
+
+@pytest.mark.db
+def test_views_return_only_profile_default(conn: psycopg.Connection[Any]) -> None:
+    """Both views return filter profile default only, though history holds alt too.
+
+    Migration 7301 (approved 2026-12-11) restricts both views to default.
+    """
     base = load_config()
     alt = dataclasses.replace(base.profiles["default"], name="alt")
     cfg = ExposureConfig(radii_m=base.radii_m, profiles={**base.profiles, "alt": alt})
@@ -144,10 +142,78 @@ def test_views_include_every_profile(conn: psycopg.Connection[Any]) -> None:
     run = eh.start_run(conn)
     compute_exposure(conn, run, DAY, profile="default", config=cfg)
     compute_exposure(conn, run, DAY, profile="alt", config=cfg)
+    held = conn.execute(
+        "SELECT DISTINCT filter_profile FROM mart.exposure_history"
+    ).fetchall()
+    assert {r[0] for r in held} == {"default", "alt"}
     for view in ("mart.exposure_first_reported", "mart.exposure_latest"):
         rows = _view_rows(conn, view)
-        assert {r[1] for r in rows} == {"default", "alt"}
+        assert rows
+        assert {r[1] for r in rows} == {"default"}
         assert {r[0] for r in rows} == {fixture.version_id}
+
+
+def _change_to_sp(conn: psycopg.Connection[Any], fixture: eh.HandFixture) -> None:
+    """Replace the NRT slice with SP data that moves one hotspot.
+
+    Copied from tests/test_exposure_history.py.
+    """
+    conn.execute(
+        "DELETE FROM core.hotspot WHERE hotspot_id = %s", (fixture.hotspots["H2"],)
+    )
+    conn.execute(
+        "UPDATE core.hotspot_slice SET product = 'SP', source = 'VIIRS_NOAA20_SP' "
+        "WHERE sensor = 'VIIRS_NOAA20'"
+    )
+    eh.add_hotspot(conn, "H4", eh.X0 + 500, eh.Y0, product="SP", sensor="VIIRS_NOAA20")
+
+
+@pytest.mark.db
+def test_latest_matches_current_for_each_date(conn: psycopg.Connection[Any]) -> None:
+    """For every date exposure_current returns, latest returns the same rows."""
+    fixture = eh.seed_hand_fixture(conn)
+    run = eh.start_run(conn)
+    compute_exposure(conn, run, DAY)
+    v2 = eh.add_building_version(conn, date(2026, 11, 2))
+    eh.add_building(conn, v2, 1, eh.point(eh.X0 + 500, eh.Y0), eh.MB_6001)
+    eh.mark_loaded(conn, v2)
+    compute_exposure(conn, run, DAY)
+    _change_to_sp(conn, fixture)
+    changed = compute_exposure(conn, run, DAY)
+    assert changed.history_version_no == 2
+    next_day = DAY + timedelta(days=1)
+    eh.add_hotspot(conn, "H5", eh.X0, eh.Y0, day=next_day)
+    compute_exposure(conn, run, next_day)
+
+    columns = "utc_date, poa_code_2021, radius_m, buildings_exposed, hotspots"
+    current = conn.execute(
+        f"SELECT {columns} FROM mart.exposure_current"  # noqa: S608
+    ).fetchall()
+    assert {r[0] for r in current} == {DAY, next_day}
+    latest = conn.execute(
+        f"SELECT {columns} FROM mart.exposure_latest"  # noqa: S608
+    ).fetchall()
+    assert sorted(latest) == sorted(current)
+
+
+@pytest.mark.db
+def test_first_reported_orders_by_computed_at(conn: psycopg.Connection[Any]) -> None:
+    """A date first computed under the newer version reports that version.
+
+    The newer version is computed first and the older one second, so the
+    earliest computed_at differs from the lowest version_id.
+    """
+    fixture = eh.seed_hand_fixture(conn)
+    v1 = fixture.version_id
+    v2 = eh.add_building_version(conn, date(2026, 11, 2))
+    eh.add_building(conn, v2, 1, eh.point(eh.X0 + 500, eh.Y0), eh.MB_6001)
+    eh.mark_loaded(conn, v2)
+    run = eh.start_run(conn)
+    compute_exposure(conn, run, DAY, building_version_id=v2)
+    compute_exposure(conn, run, DAY, building_version_id=v1)
+    first = _view_rows(conn, "mart.exposure_first_reported")
+    assert {r[0] for r in first} == {v2}
+    assert {r[2] for r in first} == {1}
 
 
 @pytest.mark.db
