@@ -24,6 +24,14 @@
     "chore": [
       "test",
       "lint"
+    ],
+    "task": [
+      "test",
+      "lint"
+    ],
+    "spike": [
+      "test",
+      "lint"
     ]
   },
   "gateLock": true,
