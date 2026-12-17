@@ -3,9 +3,12 @@
 #
 # Design:
 #   - Runs under Colima (macOS Virtualization.Framework VM, no Docker Desktop).
-#   - The image is published for linux/amd64 only, so it runs under Rosetta
-#     (--vz-rosetta). PostgreSQL 17 is pinned because 18 images move the
-#     data directory.
+#   - The image is published for linux/amd64 only. It runs under Rosetta when
+#     it is available and under QEMU otherwise: colima may be started with
+#     --vz-rosetta on a host with no Rosetta 2, and QEMU is used there.
+#     PostgreSQL 17 is pinned because 18 images move the data directory.
+#   - The wait loop starts an exited container again once and stops at once
+#     on a second exit.
 #   - The port is bound to loopback only (127.0.0.1:55432) and auth is
 #     "trust": nothing off-host can reach it, so no password is needed.
 #   - Data lives on tmpfs, so removing the container discards all state.
@@ -31,9 +34,22 @@ else
 fi
 
 # TCP check: the init-phase server listens on the socket only, so it is not "ready".
+restarted=0
 for _ in $(seq 1 120); do
   if docker exec "$NAME" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
     exit 0
+  fi
+  if [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" != "true" ]; then
+    code="$(docker inspect -f '{{.State.ExitCode}}' "$NAME" 2>/dev/null || echo unknown)"
+    if [ "$restarted" -eq 0 ]; then
+      restarted=1
+      echo "db-up: ${NAME} exited with code ${code}; starting it again once" >&2
+      docker start "$NAME" >/dev/null
+      continue
+    fi
+    echo "db-up: ${NAME} exited again with code ${code}; last log lines:" >&2
+    docker logs --tail 20 "$NAME" >&2 || true
+    exit 1
   fi
   sleep 1
 done
