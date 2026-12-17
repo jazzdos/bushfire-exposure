@@ -496,7 +496,7 @@ def test_runbook_last_exercised(name: str) -> None:
     assert check_last_exercised(read_runbook(name), RUNBOOKS, ops_log_slugs()) == []
 
 
-@pytest.mark.parametrize("name", ["restore-offsite.md", "rotate-key.md"])
+@pytest.mark.parametrize("name", ["rotate-key.md"])
 def test_unexercised_runbooks_are_pinned(name: str) -> None:
     bodies = [b for h, b in h2_sections(read_runbook(name)) if h == HEADINGS[-1]]
     assert [body.strip() for body in bodies] == [NOT_EXERCISED]

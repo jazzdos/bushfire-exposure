@@ -2,7 +2,7 @@
 
 ## When to use
 
-The off-site copy is not yet exercised. As of the [2026-12-08 section](../ops-log.md#2026-12-08-off-site-sync-added-not-yet-shipped) the sync was added to the code but not shipped, no restore from the bucket is recorded, and story st-191c, which records it, is not on main. This runbook does not claim that the copy or the restore works. The commands below are written from the decision and have not been run.
+The off-site copy shipped and was restored once. The sync was added on 2026-12-08 ([off-site sync added, not yet shipped](../ops-log.md#2026-12-08-off-site-sync-added-not-yet-shipped)), shipped and first copied on 2026-12-09, and a dump fetched from the bucket restored with `PASS` on 2026-12-17 ([the record](../ops-log.md#2026-12-17-off-site-sync-shipped-first-copy-confirmed-and-restored)). Use this runbook for a real loss of the local dumps, or to check the copy again.
 
 Use it to download a dump from the backup bucket with the operator profile and restore it into a scratch database. The read path is option A, chosen by Jarrod on 2026-12-09 and recorded in [decision 0009](../decisions/0009-off-site-copy-scope-and-no-read-credential.md) and [Restore credential gap](../ops-log.md#restore-credential-gap). The backup uploader key can only put and list (`infra/iam.tf`), so the read uses the operator AWS profile `fire-exposure-tf` on lux, as a one-off, with no new key and no policy change.
 
@@ -69,4 +69,4 @@ Delete the scratch download directory (step 5). The bucket is read-only in this 
 
 ## Last exercised
 
-not yet exercised
+2026-12-17. The restore of `curated/pgdump/2026-12-09.dump` is in [Off-site sync shipped, first copy confirmed and restored](../ops-log.md#2026-12-17-off-site-sync-shipped-first-copy-confirmed-and-restored). That run kept the download in a `mktemp`-style scratch directory under `/var/tmp` with mode 0700, not under `interim/` as steps 2 to 5 do. Both places are outside `curated/pgdump`.
