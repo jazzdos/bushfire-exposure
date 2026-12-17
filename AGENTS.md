@@ -47,7 +47,8 @@ Full text in `docs/decisions/`.
 - `uv run mypy`
 - `scripts/scan-identity`: identity scan; must print nothing.
 - `scripts/scan-identity --history`: identity scan of every commit's added lines and messages; must print nothing.
-- The two gates are `uv run pytest -q` and `uv run ruff check && uv run ruff format --check && uv run mypy`.
+- `scripts/identity-scan.sh --branch`: the identity gate, run on every story type beside test and lint. It scans lines added since the merge base with main and is stricter than `scripts/scan-identity`: it also flags loopback and any-address literals, which `scripts/scan-identity` allows.
+- The three gates are `uv run pytest -q`, `scripts/identity-scan.sh --branch`, and `uv run ruff check && uv run ruff format --check && uv run mypy`.
 
 ## Board conventions
 

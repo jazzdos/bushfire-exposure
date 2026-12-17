@@ -7,6 +7,10 @@
       "kind": "command",
       "run": "uv run pytest -q"
     },
+    "identity": {
+      "kind": "command",
+      "run": "scripts/identity-scan.sh --branch"
+    },
     "lint": {
       "kind": "command",
       "run": "uv run ruff check && uv run ruff format --check && uv run mypy"
@@ -15,22 +19,27 @@
   "defaults": {
     "feature": [
       "test",
+      "identity",
       "lint"
     ],
     "bug": [
       "test",
+      "identity",
       "lint"
     ],
     "chore": [
       "test",
+      "identity",
       "lint"
     ],
     "task": [
       "test",
+      "identity",
       "lint"
     ],
     "spike": [
       "test",
+      "identity",
       "lint"
     ]
   },

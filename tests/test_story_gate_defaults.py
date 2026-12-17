@@ -19,7 +19,7 @@ CONFIG: Final = ROOT / ".agents" / "shousper-stories" / "config.json"
 STORIES: Final = ROOT / "stories"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "80-story-gate-defaults.md"
 EXEMPT_TYPES: Final = frozenset({"epic"})
-EXPECTED_GATES: Final = ("test", "lint")
+EXPECTED_GATES: Final = ("test", "identity", "lint")
 
 _TYPE_LINE: Final = re.compile(r"^type:\s*(\S+)\s*$", re.MULTILINE)
 
@@ -89,7 +89,7 @@ def test_story_types_are_found() -> None:
 
 
 @pytest.mark.parametrize("story_type", ["feature", "bug", "chore", "task", "spike"])
-def test_type_defaults_to_test_and_lint(story_type: str) -> None:
+def test_type_defaults_to_test_identity_and_lint(story_type: str) -> None:
     config = load_config()
     assert config["defaults"][story_type] == list(EXPECTED_GATES)
     assert resolve_gates(None, story_type, config) == list(EXPECTED_GATES)

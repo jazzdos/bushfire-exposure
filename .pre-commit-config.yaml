@@ -11,3 +11,17 @@ repos:
         # The upstream entry takes no file arguments; without this pre-commit
         # appends staged filenames and gitleaks exits with "accepts at most 1 arg".
         pass_filenames: false
+  # Per-commit identity scan of staged lines. STANDARDS section 5.
+  - repo: local
+    hooks:
+      - id: identity-scan
+        name: identity-scan
+        language: system
+        pass_filenames: false
+        # The story CLI commits board files under stories/ without --no-verify and
+        # those files hold loopback and any-address literals. A commit that stages
+        # only stories/ skips this hook; a commit that stages anything else is
+        # still scanned in full. The identity gate and CI scan board lines too.
+        # Owner decision is in st-ec2b.
+        exclude: ^stories/
+        entry: bash -c '"$HOME/Documents/standards/scripts/identity-scan.sh" --staged'

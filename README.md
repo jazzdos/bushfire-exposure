@@ -200,7 +200,10 @@ The repo gates are:
 uv run pytest -q
 uv run ruff check && uv run ruff format --check && uv run mypy
 scripts/scan-identity
+scripts/identity-scan.sh --branch
 ```
+
+`scripts/identity-scan.sh --branch` is stricter than `scripts/scan-identity`: it also flags loopback and any-address literals added since the merge base with main.
 
 ## Query plan
 
