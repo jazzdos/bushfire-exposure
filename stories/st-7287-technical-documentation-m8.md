@@ -7,7 +7,7 @@ depends_on: [st-204e, st-6ad4, st-d91e, st-d96e, st-35a7, st-32a0]
 touches: []
 exclusive: false
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-17
 ---
 # Technical documentation (M8)
 
