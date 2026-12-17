@@ -1,0 +1,31 @@
+# Template. Vendor to .github/workflows/identity-scan.yml with scripts/identity-scan.sh copied byte for byte
+# from the standards repo. STANDARDS.md section 5 names this job `identity-scan`.
+name: identity-scan
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  identity-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan every commit the pull request adds
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/identity-scan.sh --range "origin/${BASE_REF}..HEAD"
+      - name: Scan every commit the push adds
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          # New branch (all-zero BEFORE) or a force push whose old tip is gone: scan the tip commit only.
+          if [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            scripts/identity-scan.sh --range "${BEFORE}..${SHA}"
+          else
+            scripts/identity-scan.sh --commit "$SHA"
+          fi
