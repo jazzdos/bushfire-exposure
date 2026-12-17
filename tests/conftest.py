@@ -10,6 +10,11 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+# typer 0.29 forces Rich terminal output when GITHUB_ACTIONS is set and reads
+# this variable at import, so --help text would carry ANSI styling and split
+# plain option names. It must be set before typer is imported.
+os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")
+
 DEFAULT_DSN = "postgresql://postgres@127.0.0.1:55432/postgres"
 
 # The stock postgis image has no spatial_ref_sys row for SRID 9473 (GDA2020 /

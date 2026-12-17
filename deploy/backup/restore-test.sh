@@ -78,7 +78,7 @@ summary=""
 errfile="$(mktemp "${TMPDIR:-/tmp}/restore-test.XXXXXX")"
 touched=0
 
-# shellcheck disable=SC2329  # runs via the EXIT trap
+# shellcheck disable=SC2317,SC2329  # runs via the EXIT trap (SC2317 on shellcheck 0.9, SC2329 on 0.11)
 finish() {
     local rc=$?
     trap - EXIT

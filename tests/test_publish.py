@@ -961,7 +961,7 @@ def test_publish_is_byte_identical_and_replaces(conn: Any, tmp_path: Path) -> No
     (tmp_path / "one" / "data" / "history" / "2026-01-15.csv").write_bytes(b"x")
     publish(conn, tmp_path / "one")
     assert tree(tmp_path / "one") == tree(tmp_path / "two")
-    assert [p.name for p in tmp_path.iterdir()] == ["one", "two"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["one", "two"]
 
 
 @pytest.mark.db
