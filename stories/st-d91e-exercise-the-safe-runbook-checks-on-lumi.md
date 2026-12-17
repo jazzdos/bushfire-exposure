@@ -8,7 +8,7 @@ depends_on: [st-6ad4, st-191c]
 touches: [docs/runbooks/ship.md, docs/runbooks/restore-local.md, docs/runbooks/restore-offsite.md, docs/ops-log.md, tests/test_runbooks_exercised_records.py, docs/walkthroughs/68-runbooks-exercised.md]
 exclusive: false
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-17
 ---
 # Exercise the safe runbook checks on luminosity and record them
 
@@ -36,3 +36,7 @@ Never print, log or save AWS keys, MAP_KEY, FIRE_EXPOSURE_DSN, POSTGRES_PASSWORD
 - [ ] `tests/test_runbooks_exercised_records.py` pins the section heading once and in order, the facts listed above, and the three Last exercised links, and passes.
 - [ ] `docs/walkthroughs/68-runbooks-exercised.md` has the four walkthrough H2 headings.
 - [ ] `scripts/scan-identity` and `scripts/scan-identity --history` print nothing; `uv run pytest -q` and the lint gate pass.
+
+## Implementation Notes
+
+- 2026-12-17T05:20:58.181Z: From st-191c (2026-12-17): docs/runbooks/restore-offsite.md Last exercised already links the st-191c ops-log section '2026-12-17 Off-site sync shipped, first copy confirmed and restored', and tests/test_runbooks.py no longer pins restore-offsite.md as not exercised. Check item 4 and the restore-offsite part of acceptance criterion 2 against main; they may need no change. The section heading is dated 2026-12-17, the day of the restore.
