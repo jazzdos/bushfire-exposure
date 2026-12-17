@@ -1445,3 +1445,58 @@ No new download ran. The evidence for the off-site restore is the section [Off-s
 3. `tests/test_runbooks_exercised_records.py` pins the heading once and in order, the facts above and the three Last exercised links: Met.
 4. `docs/walkthroughs/68-runbooks-exercised.md` has the four walkthrough H2 headings: Met.
 5. `scripts/scan-identity` and `scripts/scan-identity --history` print nothing, and the records test, the runbooks test and the lint gate pass: Met. The full suite ran once in the build runner's final verification and gave 1883 passed, 1 skipped and 3 deselected; ruff check, ruff format --check and mypy were clean.
+
+## 2026-12-17 Main shipped with migrations 7201 and 7301
+
+Story st-2b0c ships main to luminosity. Jarrod approved the ship on 2026-12-17. The deployed release was `28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece` (shipped on 2026-12-09), and main has moved on since then. The commits merged since 28d39d3 that matter on luminosity are st-3975 (the `postal_areas.geojson` publish), st-6881 (migration 7201, append-only triggers on `meta.fetch_log` and `meta.verify`), st-d8eb (migration 7301, the first-reported and latest views), st-88bf and st-e9eb (the restore check and the live restore with stable building version ids) and st-9797 (a docstring). st-7a3d changed only a local test script, `scripts/db-up`, which is not part of the release. The ship ran once, inside 04:30Z to 15:00Z by the luminosity clock and with no Dagster run in progress. There was no manual partition run, no manual site run, no hand upload to the site bucket, no CloudFront invalidation and no change to the backup bucket. Times are UTC by the luminosity clock unless a line says AEDT, the host zone (Australia/Sydney, UTC+11). No tracked code changed in this story.
+
+### Preflight
+
+- **Sha.** The shipped sha is `e128a01f261564246f744187a01ea89b57fe6da0`, main at ship time. `git merge-base --is-ancestor` of that sha and main exited 0.
+- **Clock.** The luminosity clock read 08:21:36Z, inside 04:30Z to 15:00Z. The nearest fire-exposure timers were logrotate at 13:00Z (4 h 38 min away) and backup at 15:30Z (7 h away). The offsite timer was next on Sunday 2026-12-20 at 05:11Z and the restore-test timer on 2027-01-01. The next `daily_refresh` tick was at 02:17Z on 2026-12-18, about 18 h away. Every margin was above 90 minutes.
+- **Before (08:21:54Z).** `current` pointed at `releases/28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece`. The webserver, daemon and code containers ran `fire-exposure:28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece` and were up for 8 days, with code healthy. PostGIS (`postgis/postgis:17-3.5`) was up for 8 days and healthy. `fire-exposure.service` was active with NRestarts 0. `/mnt/data` held 7.3T, with 1.8T free (76% used).
+- **Migrations before.** `meta.schema_migrations` had 12 rows: 0001 base, 0801 landing, 1001 hotspot, 1101 run, 1301 abs_reference, 1401 building_version, 1501 building, 1601 exposure_mart, 1701 abs_dwellings, 1801 exposure_history, 3001 verify and 3801 hotspot_brightness. There was no 7201 and no 7301.
+- **Dagster.** A read-only GraphQL query from luminosity showed runs by status SUCCESS 526, FAILURE 9 and CANCELED 350, and 0 in QUEUED, NOT_STARTED, MANAGED, STARTING, STARTED or CANCELING. The location `fire_exposure` was LOADED. The schedules `daily_refresh` and `osm_monthly` were RUNNING, and `sp_catchup` and `verify_dea_weekly` were STOPPED. The sensors `run_failure_alert` and `site_after_daily` were RUNNING.
+- **Dry run.** `deploy/ship.sh --dry-run e128a01f261564246f744187a01ea89b57fe6da0` ran at 08:21:58Z, ended with exit code 0, printed 9 planned lines and took under 1 s. The checks were repeated at 08:22:01Z, immediately before the ship: 0 runs in progress, the location LOADED and the same run counts.
+
+### Compatibility of the previous release
+
+The planner checked whether the release 28d39d3 still runs against the schema after the two migrations, so that a rollback stays safe.
+
+- **Append-only tables.** The code of 28d39d3 only inserts into `meta.fetch_log` and `meta.verify`. It never updates, deletes or truncates them, so the triggers of migration 7201 do not stop it.
+- **Views.** It reads `mart.exposure_current`, `mart.exposure_history` and `mart.exposure_history_version`. It does not use `mart.exposure_first_reported` or `mart.exposure_latest`, which migration 7301 adds, and the views that it does use keep the same columns.
+- **Rollback.** A rollback to 28d39d3 would therefore run correctly against the schema after 7201 and 7301. Neither migration is reversed by a rollback, because migrations are forward-only.
+- **Runbook stop rule.** `docs/runbooks/rollback.md` says to stop if the database holds a migration that the target release lacks. That rule will trigger for 28d39d3, because 7201 and 7301 are applied and 28d39d3 has no such files. This compatibility check is the evidence to proceed past the rule when a rollback is needed. The migrate function of 28d39d3 only applies versions it finds in its own directory and checks the checksum of those, so it ignores applied versions that it lacks.
+
+### Ship
+
+- **Run.** `deploy/ship.sh e128a01f261564246f744187a01ea89b57fe6da0` was run once. It started at 08:22:05Z and ended at 08:22:20Z (about 15 s, because the image build was largely cached). The exit code was 0.
+- **Migrations.** The output of 84 lines printed `applied 7201 meta_append_only` and `applied 7301 first_reported_latest_views`, and ended with `CHECKPOINT`. The migration files are `7201_meta_append_only` and `7301_first_reported_latest_views`.
+- **Scan.** A scan of the output for secret, key, password, DSN, webhook and home path values found none. The only pattern hits were image digests and a registry "pull token" label in docker build progress lines.
+- **Rollback.** There was no rollback: none was needed and none was run. The ship was not repeated.
+
+### Health after the ship
+
+- **First poll.** The first healthy poll was at 08:23:10Z, about 1 min after the ship ended. Polls at 08:23:30Z, 08:23:50Z and 08:24:10Z were identical in health. `current` pointed at `releases/e128a01f261564246f744187a01ea89b57fe6da0`.
+- **Containers.** At 08:23:10Z the webserver (up 30 s), daemon (up 29 s) and code (up 36 s, healthy) ran image `fire-exposure:e128a01f261564246f744187a01ea89b57fe6da0`. PostGIS was up 47 s and healthy.
+- **Sha in the container.** `FIRE_EXPOSURE_GIT_SHA` in the code container equaled `e128a01f261564246f744187a01ea89b57fe6da0`, the shipped sha.
+- **Service.** `fire-exposure.service` was active with NRestarts 0.
+- **Migration record.** At 08:24:36Z `meta.schema_migrations` had 14 rows, the 12 above plus `7201 meta_append_only` and `7301 first_reported_latest_views`. The names match `src/fire_exposure/sql/migrations` at the shipped sha.
+- **Recovery.** The PostGIS log grep for `automatic recovery`, `not properly shut down`, `redo starts`, `invalid record` and `database system was interrupted` printed no output.
+- **Objects from the migrations.** The triggers `fetch_log_no_change` on `meta.fetch_log` and `verify_no_change` on `meta.verify` each exist once. The views `mart.exposure_first_reported` and `mart.exposure_latest` exist, and each definition matches `filter_profile = 'default'`.
+- **Dagster.** At 08:24:36Z the location `fire_exposure` was LOADED and 0 runs were in progress. The run counts were SUCCESS 526, FAILURE 9 and CANCELED 350, as before. The schedules and sensors were unchanged: `daily_refresh` and `osm_monthly` RUNNING, `sp_catchup` and `verify_dea_weekly` STOPPED, `run_failure_alert` and `site_after_daily` RUNNING.
+
+### Deviations and observations
+
+- **Backup scripts installed once.** The ship changed the backup scripts (`restore-test.sh` and `inventory.sql`), so `deploy/backup/install.sh` was run once from the new release, as step 3 of the ship runbook says. The guard at 08:24:40Z was met: the stack was healthy, the backup, restore-test and offsite services were each inactive, the nearest timer was logrotate at 13:00Z (4 h 35 min away) and the time was before 15:00Z. `bash ~/projects/fire-exposure/current/deploy/backup/install.sh` exited 0 and its last line was `install: scripts in <lib dir>, units in <user systemd dir>, timers enabled`.
+- **Installed scripts equal the release.** `cmp` of the installed `restore-test.sh` and `inventory.sql` against the copies under `current/deploy/backup/` found both equal. The timers were unchanged: logrotate next 2026-12-18 00:00 AEDT (13:00Z), backup next 2026-12-18 02:30 AEDT (15:30Z), offsite next Sun 2026-12-20 16:11 AEDT (05:11Z) and restore-test next 2027-01-01 00:00 AEDT. `restore-test.sh` was not run in this story.
+- **Public site check.** The check of the published `postal_areas.geojson` (st-3975) waits for the first daily run after the ship, because no site run was started by hand. It is a separate story, not part of this one.
+- **Otherwise.** Main was at the expected sha and there were no deviations. There was no manual partition run, no manual site run, no hand upload, no CloudFront invalidation and no change to the backup bucket.
+
+### Acceptance criteria
+
+1. One ship after a clean `--dry-run`, inside 04:30Z to 15:00Z, with no run in progress and the readings recorded: Met. The dry run exited 0 at 08:21:58Z, the ship ran once from 08:22:05Z to 08:22:20Z and exited 0, and the clock read 08:21:36Z before it.
+2. The migrations 7201 and 7301 appear in the ship output and in the migration record: Met. The output printed `applied 7201 meta_append_only` and `applied 7301 first_reported_latest_views`, and `meta.schema_migrations` went from 12 rows to 14.
+3. `current`, the container sha, the four containers, the code location and the schedules and sensors are as expected: Met. `current` points at `releases/e128a01f261564246f744187a01ea89b57fe6da0`, `FIRE_EXPOSURE_GIT_SHA` equals it, the four containers are up with code and PostGIS healthy, the location is LOADED with 0 runs in progress, and the schedules and sensors are as before.
+4. This section, walkthrough 84 and the records test: Met. The files are `docs/walkthroughs/84-main-shipped-2026-12-17.md` and `tests/test_main_shipped_records.py`.
+5. The gates and the identity scans: Met. The records test, the runbooks tests and the architecture test pass, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing. The full pytest run gave 1933 passed, 1 skipped and 3 deselected.
