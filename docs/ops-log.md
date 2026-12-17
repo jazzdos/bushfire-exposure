@@ -1310,3 +1310,79 @@ The old objects remain in the local object database. The old main stays reachabl
 2. main has the same tree id before and after the rewrite and origin/main 8cfd44b is still an ancestor of main: Met. The tree id is `cf0ed3c1cdf3e7645dff1f876c2fb5dfb61ab2b7` on both sides and the ancestor check exited 0.
 3. `docs/ops-log.md` records the rewrite with the old-to-new id map for every rewritten commit: Met. This section maps all three rewritten commits.
 4. Nothing is pushed: Met. Nothing was pushed and `origin/main` is still 8cfd44b.
+
+## 2026-12-17 Off-site sync shipped, first copy confirmed and restored
+
+Story st-191c is the follow-up to st-6e43, whose luminosity part could not ship because `deploy/ship.sh` ships only commits on main. The ship, the install and the first two syncs ran on 2026-12-09, inside 04:30Z to 15:00Z by the luminosity clock and with no Dagster run in progress. The story then parked, because the operator AWS session on lux had expired and the bucket could not be listed. After the session was renewed, the bucket checks and the restore comparison ran on 2026-12-17, also inside the window. There was no manual partition run, no manual site run, no hand upload to the site bucket, no CloudFront invalidation and no delete in the backup bucket. No tracked code changed in this story. Times are UTC by the luminosity clock unless a line says AEDT, the host zone (Australia/Sydney, UTC+11).
+
+### Preflight
+
+- **Sha.** `git rev-parse main` printed `28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece` at 04:36Z on 2026-12-09, and `git merge-base --is-ancestor` exited 0. The story worktree was at the same commit.
+- **Clock.** The luminosity clock read 04:36:45Z, inside 04:30Z to 15:00Z. The next `daily_refresh` tick was at 02:17Z the next day, so the margin was hours. The nearest fire-exposure timers were logrotate at 13:00Z (about 503 minutes away) and backup at 15:30Z (about 654 minutes away). The restore-test timer was weeks away.
+- **Before.** `current` pointed at `releases/b4332c46ee4caaab8a3b55cf758cd6ba1c0dc6e3`. The code, dagster-webserver, dagster-daemon and postgis containers were up for 39 hours, with code and postgis healthy. `fire-exposure.service` was active with NRestarts 0. `/mnt/data` had 1.8T available (76% used).
+- **Dagster.** A read-only GraphQL query showed 0 runs in STARTED, QUEUED, STARTING, NOT_STARTED or CANCELING. Runs by status were SUCCESS 478, FAILURE 9 and CANCELED 350. The location `fire_exposure` was LOADED, `daily_refresh` and `osm_monthly` were RUNNING, and `sp_catchup` and `verify_dea_weekly` were STOPPED. The sensors `run_failure_alert` and `site_after_daily` were RUNNING.
+- **Field names.** The labels on the 1Password item `fire-exposure` in vault `luminosity` were listed by name only. Both `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY` are present. No value was printed or saved. The first attempt found no `op` on the non-interactive ssh path and printed nothing; the second added the `.local/bin` directory to the path, as `deploy/ship.sh` does.
+- **Dry run.** `deploy/ship.sh --dry-run 28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece` exited 0 and printed 9 planned lines, at 04:37:40Z. The checks were repeated at 04:37:46Z: clock inside the window and 0 runs in progress.
+
+### Ship
+
+- **Run.** `deploy/ship.sh` was run once for `28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece`. It started at about 04:37:47Z, ended at 04:38:08Z (about 21 s, build layers cached) and exited 0. The output was 83 lines and ended with "no migrations to apply" and "CHECKPOINT".
+- **Scan.** A scan of the output for secret, password, key, dsn, token and home path matched one line, the docker build progress line for the registry token pull of the uv image. It names a step and holds no value. No secret, path or address was in the output.
+- **Rollback.** None was needed and none was run. The ship was not repeated.
+
+### Health after the ship
+
+- **First poll.** The first healthy poll was at 04:38:42Z. `current` pointed at `releases/28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece`. Dagster-webserver, dagster-daemon and code ran image `fire-exposure:28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece`, and postgis (restarted with the compose project) and code were healthy.
+- **Second check.** At 04:38:51Z `FIRE_EXPOSURE_GIT_SHA` in the code container equaled the shipped sha. The variables `BACKUP_AWS_ACCESS_KEY_ID`, `BACKUP_AWS_SECRET_ACCESS_KEY`, `FIRE_EXPOSURE_BACKUP_BUCKET` and `FIRE_EXPOSURE_BACKUP_REGION` were set, and only their names were read. `fire-exposure.service` was active with NRestarts 0.
+- **Dagster.** 0 runs were in progress, the location was LOADED, and the run counts, schedules and sensors were unchanged from the preflight reading.
+
+### Install and timer
+
+- **Install.** `bash ~/projects/fire-exposure/current/deploy/backup/install.sh` ran on luminosity from the new release at 04:40:25Z and exited 0. It printed two lines: a symlink-created line for the offsite timer, and `install: scripts in ~/.local/lib/fire-exposure/backup, units in ~/.config/systemd/user, timers enabled`. Before the install there was no offsite timer.
+- **Timer line.** `fire-exposure-offsite.timer` was listed with its next tick Sun 2026-12-13 16:11:00 AEDT, which is Sunday 2026-12-13 05:11 UTC. `systemctl --user cat` showed `OnCalendar=Sun *-*-* 05:11:00 UTC` and `Persistent=true`. The service description is "Copy the newest fire-exposure dump and raw FIRMS files off-site".
+- **Other timers.** `fire-exposure-logrotate.timer` next Thu 2026-12-10 00:00 AEDT, `fire-exposure-backup.timer` next Thu 2026-12-10 02:30 AEDT and `fire-exposure-restore-test.timer` next Fri 2027-01-01 00:00 AEDT.
+
+### Off-site sync
+
+- **Precheck.** At 04:40:42Z the newest dump was `2026-12-09.dump` at 31930526 bytes, with its sidecar `2026-12-09.counts` at 233 bytes. Its sha256, recorded for the restore comparison, is `ad5c39d36b2fa6884dba738b7fe2700b71139a36ea6a8eca65fcd7a01f37ca27`. There were 2856 regular files under `raw/firms_*`, 55936617 bytes in total. The byte estimate for the first upload was 55936617 + 31930526 + 233 = 87867376 bytes, about 84 MiB. Free space on `/mnt/data` was 1.8T.
+- **Dry run.** `fire-exposure offsite-sync --dry-run`, run with the unit's command through `op run` and `docker compose exec` in the code container, ran from 04:40:53Z to 04:40:56Z and exited 0 with an empty stderr. The final line was `dry run: 2858 would be uploaded, 0 already present`. The 2858 are the 2856 raw files, the dump and its sidecar, and nothing was uploaded.
+- **First real run.** The same command without `--dry-run` ran from 04:41:11Z to 04:47:31Z (about 6 min 20 s) and exited 0 with an empty stderr. The final line was `2858 uploaded, 0 already present`. Of the 2859 output lines, 2856 were `uploaded raw/firms_` lines, and the dump keys were `curated/pgdump/2026-12-09.dump` and `curated/pgdump/2026-12-09.counts`. No output line held a URL, secret or key-like string.
+- **Second real run.** `systemctl --user start fire-exposure-offsite.service` ran from 04:48:07Z to 04:48:11Z, returned 0, and showed `Result=success` and `ExecMainStatus=0`. The journal line was `0 uploaded, 2858 already present`. It uploaded nothing, so the unit works through `op run`, the credentials and `docker compose exec`.
+- **Bucket list that day.** The lux listing with the profile `fire-exposure-tf` failed on 2026-12-09 with an expired session message, and no login was attempted. The count and dump size were read on 2026-12-17 (next section).
+
+### Bucket check and the weekly run
+
+- **Session.** On 2026-12-17 at 04:31Z, `aws sts get-caller-identity --profile fire-exposure-tf` exited 0, so the session was valid. Only `list-objects-v2`, `head-object` and presign calls followed, on the bucket `jazzdos-fire-exposure-backup` in ap-southeast-2.
+- **Counts.** Under `raw/firms_` there are 2976 objects (63970666 bytes) and under `curated/pgdump/` there are 4 objects (65118322 bytes). The bucket holds 2980 objects, 129088988 bytes. That is 122 more than the 2858 of the first run: 120 new raw files and the 2026-12-13 dump and sidecar.
+- **Dump.** `curated/pgdump/2026-12-09.dump` is 31930526 bytes in the bucket, equal to the size recorded at upload, and its sidecar is 233 bytes, also equal. The other two keys are `curated/pgdump/2026-12-13.dump` (33187330 bytes) and `curated/pgdump/2026-12-13.counts` (233 bytes).
+- **Weekly run.** The timer fired once, on schedule. The journal for `fire-exposure-offsite.service` shows Starting at 05:11:21Z on 2026-12-13, `122 uploaded, 2856 already present`, and Finished at 05:11:58Z (about 37 s). The unit state is `Result=success`, `ExecMainStatus=0` and `ActiveState=inactive`. The sync considers only the newest dump, so the 2026-12-09 pair was not a candidate that week: 122 + 2856 = 2978 candidates, which is 2976 raw files plus the 2026-12-13 dump and sidecar.
+- **Next tick.** The timer's last trigger was Sun 2026-12-13 16:11:21 AEDT and its next tick is Sun 2026-12-20 16:11:00 AEDT, which is 05:11:00Z that day.
+- **This story did not start the unit.** The 2026-12-13 run was the timer's own. The only manual start of the unit was the second sync on 2026-12-09. The checks of 2026-12-17 were read-only on luminosity.
+
+### Restore comparison
+
+- **Read path.** Jarrod chose option A on 2026-12-09 and reconfirmed it on 2026-12-16: the existing operator AWS profile `fire-exposure-tf` on lux, one-off, after a head-object check. The uploader key cannot read, so it was not used. No key was created and no policy changed.
+- **Head-object.** `curated/pgdump/2026-12-09.dump` was 31930526 bytes and `curated/pgdump/2026-12-09.counts` was 233 bytes. Both calls exited 0.
+- **Before.** At 04:32:27Z the clock was inside the window, no fire-exposure timer was within 30 minutes (backup next at 16:30Z that day), and the backup, restore-test and offsite services were inactive. A scratch directory `<scratch>` was made under `/var/tmp` with mode 0700, outside the release directories and outside `/mnt/data/fire-exposure`, with 225G free. The Dagster query at 04:32:54Z showed 0 runs in progress. The scratch database `exposure_restore_test` did not exist. `restore-test.sh` in `~/.local/lib/fire-exposure/backup` was identical to the copy in the `current` release, which is the release of the shipped sha.
+- **Download.** A presigned GET URL (900 s) was made on lux and passed to curl on luminosity over ssh stdin, so the URL was never shown, logged or saved, and the download ran on luminosity, not on lux. The dump (31930526 bytes) and its sidecar (233 bytes) downloaded with curl exit 0 each, and the sizes equaled the head-object sizes.
+- **Integrity.** The sha256 of the downloaded dump is `ad5c39d36b2fa6884dba738b7fe2700b71139a36ea6a8eca65fcd7a01f37ca27`, equal to the value recorded at the first copy. A fresh hash of the local dump (still on the host, 31930526 bytes) matched too, and `cmp` of local and downloaded dump and of local and downloaded sidecar found them identical.
+- **Restore.** `~/.local/lib/fire-exposure/backup/restore-test.sh <scratch>/2026-12-09.dump` ran from 04:32:58Z to 04:33:10Z (about 12 s) and exited 0. Its first line was `restore-test: dump 2026-12-09.dump, expected counts basis sidecar`. It tolerated 4 pg_restore errors that mention `ref` (one missing relation `ref.building_version` and three foreign keys on the missing schema `ref`). It compared 10 tables with 0 DIFF lines, and every row printed OK. The final line was `restore-test: PASS dump 2026-12-09.dump, basis sidecar, 10 tables`.
+- **Tables compared.** Expected and restored counts were equal in each: `core.hotspot` 413213, `core.hotspot_slice` 1158, `mart.exposure_computed` 390, `mart.exposure_daily` 40774, `mart.exposure_history` 87560, `mart.exposure_history_version` 758, `meta.fetch_log` 1419, `meta.run` 1788, `meta.schema_migrations` 12 and `meta.verify` 0.
+- **Cleanup.** The scratch directory was removed and confirmed gone. The scratch database was dropped by the script's exit trap (0 rows in `pg_database` afterwards), and the download was removed with it. A second listing showed 2976 raw and 4 dump objects, equal to the first, so nothing changed in the bucket.
+
+### Deviations and observations
+
+- **Session expiry.** The AWS session on lux had expired when the first sync finished on 2026-12-09, so the bucket count and the remote dump size could not be read then. The story parked until the session was renewed. The 2858 already present on the second run was the evidence meanwhile, and the 2026-12-17 listing closed the gap.
+- **Second sync through the unit.** The second run was started through `fire-exposure-offsite.service` rather than the bare command, so it also tested the unit.
+- **Local dump.** The local dump of 2026-12-09 could have been rotated by the nightly prune by the time of the restore. It was still there, so the local comparisons were possible. The restored dump is the first copy, because its size and sha256 were recorded at upload.
+- **Later weekly run.** The 2026-12-13 run added objects, so the bucket held more than the first run's count. The next weekly run on 2026-12-20 can add more, so a later count can be higher.
+- **Otherwise.** There were no deviations, and no manual partition run, no manual site run and no hand upload or invalidation.
+
+### Acceptance criteria
+
+1. The field names `BACKUP_AWS_ACCESS_KEY_ID` and `BACKUP_AWS_SECRET_ACCESS_KEY` are confirmed in the 1Password item `fire-exposure`, vault `luminosity`, names only: Met. Both labels were listed on 2026-12-09 at 04:37:34Z, and no value was printed or saved.
+2. One ship after a clean `--dry-run`, inside 04:30Z to 15:00Z, with no run in progress and the stack healthy, and the preflight and post-ship readings recorded: Met. The dry run exited 0, the ship exited 0 at 04:38:08Z with no rollback, and the stack was healthy at the shipped sha by 04:38:42Z.
+3. `deploy/backup/install.sh` run from the new release, with the timer listing: Met. It exited 0 and `fire-exposure-offsite.timer` was listed with its next tick at 05:11 UTC on Sunday 2026-12-13.
+4. The dry run, the first run counts, a second run that uploads nothing, and the bucket count: Met. The dry run said 2858 would be uploaded and 0 present, the first run uploaded 2858, the second uploaded 0 with 2858 present, and the bucket held 2980 objects on 2026-12-17, which is the 2858 plus the 122 of the weekly run.
+5. The restore comparison: Met. The dump fetched from the bucket matched its recorded sha256 and the local copy, and `restore-test.sh` printed PASS for 10 tables with 0 DIFF lines.
+6. This section, walkthrough 82, the records test and the gates: Met. The files are `docs/walkthroughs/82-offsite-shipped.md` and `tests/test_offsite_shipped_records.py`. The full pytest run gave 1849 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing.
