@@ -5,7 +5,7 @@ type: bug
 priority: P1
 depends_on: []
 discovered_from: st-2b0c
-touches: [tests/conftest.py, tests/test_publish.py, deploy/backup/restore-test.sh, docs/walkthroughs/88-ci-linux-fixes.md]
+touches: [deploy/backup/restore-test.sh, docs/walkthroughs/88-ci-linux-fixes.md, tests/conftest.py, tests/test_ci_linux_fixes.py, tests/test_publish.py]
 exclusive: false
 created: 2026-12-17
 updated: 2026-12-17
@@ -33,6 +33,17 @@ Fix only these three; no behaviour change. New lines must not contain dotted-qua
 
 ## Implementation Plan
 
+Verified in the worktree .worktrees/st-8aca: tests/conftest.py has no typer import and no env setup (only os, psycopg, pytest); tests/test_publish.py line 964 is the order-dependent assert; deploy/backup/restore-test.sh line 81 holds `# shellcheck disable=SC2329  # runs via the EXIT trap`; docs/walkthroughs has 86 as the newest (no 88 yet; the H2 format is What changed, Why, How to check, Likely questions). All pointers hold; nothing is unimplementable.
+
+1. tests/test_ci_linux_fixes.py (new, written first, RED). Static guards: (a) conftest source sets `_TYPER_FORCE_DISABLE_TERMINAL` via `os.environ.setdefault(..., "1")` before the first `import typer`/`fire_exposure` import (parse tests/conftest.py text, assert the setdefault line index precedes any import of typer/fire_exposure/psycopg-independent app code); (b) the line above `finish()` in deploy/backup/restore-test.sh is a shellcheck disable directive naming both SC2317 and SC2329; (c) docs/walkthroughs/88-ci-linux-fixes.md has the four H2 headings. These fail before the fixes.
+2. tests/conftest.py: after the module docstring and `import os`, add `os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")` with a comment (typer 0.29 forces Rich output when GITHUB_ACTIONS is set and reads the variable at import, so ANSI styling splits option names in --help). Place it before any import that could pull in typer (conftest imports none today, but place it at the top for safety; ruff E402 is avoided by putting it after the stdlib imports but before third-party imports only if ruff allows, otherwise add a `# noqa: E402` on later imports). Proves: `GITHUB_ACTIONS=true uv run pytest -q tests/test_cli_hotspots.py` passes (was failing test_help_lists_options).
+3. tests/test_publish.py line 964: change to `assert sorted(p.name for p in tmp_path.iterdir()) == ["one", "two"]`. Proves the assertion no longer depends on ext4 listing order. Leave the other single-name iterdir asserts.
+4. deploy/backup/restore-test.sh line 81: change the directive to `# shellcheck disable=SC2317,SC2329  # runs via the EXIT trap (SC2317 on shellcheck 0.9, SC2329 on 0.11)`. Comment only. Verify with the native arm64 image: `docker run --rm --platform linux/arm64 -v "$PWD/deploy/backup":/mnt:ro koalaman/shellcheck:v0.9.0 -x -P SCRIPTDIR /mnt/restore-test.sh` (the mount must be under the home folder; Colima and fire-exposure-testdb are already running, do not restart them; pull with --platform linux/arm64, the amd64 image dies under QEMU) and local `shellcheck -x -P SCRIPTDIR deploy/backup/restore-test.sh`; both exit 0. tests/test_backup_prune.py::test_scripts_pass_shellcheck[restore-test.sh] still passes locally.
+5. docs/walkthroughs/88-ci-linux-fixes.md (new): H2 sections What changed, Why, How to check, Likely questions. States each root cause: typer forcing Rich output under GITHUB_ACTIONS (fix _TYPER_FORCE_DISABLE_TERMINAL in conftest); shellcheck 0.9.0 reporting SC2317 where 0.11 reports SC2329; ext4 iterdir order not sorted (fix compare sorted names). Mention that origin held only main to 2026-11-21 so these tests had never run on Linux, the tests run 50018338494 on main 4e9ae7f, and that the orchestrator pushes main and records the CI result in a story note. No dotted-quad addresses, home paths or email addresses in any added line.
+6. Gates: `uv run pytest -q` (db tests need Colima running and scripts/db-up already done; already up), `GITHUB_ACTIONS=true uv run pytest -q tests/test_cli_hotspots.py`, `uv run ruff check && uv run ruff format --check && uv run mypy`, `scripts/identity-scan.sh --branch`, `scripts/scan-identity`, `scripts/scan-identity --history` (the last two print nothing).
+
 ## Implementation Notes
+
+- 2026-12-17T10:07:56.568Z: How the shellcheck 0.9.0 check ran on 2026-12-17: docker run --rm -v <dir>:/mnt:ro koalaman/shellcheck:v0.9.0 -x -P SCRIPTDIR /mnt/restore-test.sh, using the native arm64 image (pull with --platform linux/arm64; the amd64 image is killed under QEMU with exit 137), and with <dir> under the home folder (the worktree's deploy/backup works) because Colima does not mount the scratchpad under /private/tmp (exit 2, file not found). Colima and fire-exposure-testdb are already running; do not restart them.
 
 ## Questions
