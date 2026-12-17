@@ -1386,3 +1386,62 @@ Story st-191c is the follow-up to st-6e43, whose luminosity part could not ship 
 4. The dry run, the first run counts, a second run that uploads nothing, and the bucket count: Met. The dry run said 2858 would be uploaded and 0 present, the first run uploaded 2858, the second uploaded 0 with 2858 present, and the bucket held 2980 objects on 2026-12-17, which is the 2858 plus the 122 of the weekly run.
 5. The restore comparison: Met. The dump fetched from the bucket matched its recorded sha256 and the local copy, and `restore-test.sh` printed PASS for 10 tables with 0 DIFF lines.
 6. This section, walkthrough 82, the records test and the gates: Met. The files are `docs/walkthroughs/82-offsite-shipped.md` and `tests/test_offsite_shipped_records.py`. The full pytest run gave 1849 passed, 1 skipped and 3 deselected, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing.
+
+## 2026-12-17 Runbook checks exercised
+
+Story st-d91e is story D3 of epic M8. It ran each safe runbook check once on luminosity: the no-run check, the timer listing, `deploy/ship.sh --dry-run` of main and the installed `restore-test.sh` on the newest local dump. Every check was read-only or scratch-only and nothing was shipped. The checks ran inside 04:30Z to 15:00Z by the luminosity clock and with no Dagster run in progress. Times are UTC by the luminosity clock unless a line says AEDT, the host zone (Australia/Sydney, UTC+11). No tracked code changed in this story.
+
+### Preconditions
+
+- **Clock.** The luminosity clock read 05:45:16Z before the checks and 05:46:01Z after them, so the whole run sat inside 04:30Z to 15:00Z.
+- **No run in progress.** A read-only Dagster query at 05:45:22Z counted 0 runs in STARTED, QUEUED, STARTING, NOT_STARTED or CANCELING.
+- **Timers.** No fire-exposure timer was due within 30 minutes. The nearest was `fire-exposure-logrotate.timer` at 13:00Z.
+- **Services.** The backup, restore-test and offsite services were each inactive.
+
+### ship.sh dry run
+
+- **Sha.** Main was `a2ed9b2cb0e29fe079df0aa00b217adf5c4dc41b`, 40 characters.
+- **Run.** `deploy/ship.sh --dry-run a2ed9b2cb0e29fe079df0aa00b217adf5c4dc41b` ended with exit code 0 and printed 9 planned lines.
+- **Nothing shipped.** The dry run prints the commands and runs none of them. The deployed release stayed `28d39d3f9b1651a29c4b8eb3ed4b2f8488849ece`, read after the checks, so main has moved on from the deployed release by commits that were not shipped.
+- **Scan.** A scan of the output for secret values found only the variable name `OP_SERVICE_ACCOUNT_TOKEN`, no value.
+
+### Timers
+
+`systemctl --user list-timers --all` on luminosity listed these four fire-exposure timers. The next ticks are as printed (AEDT) and in UTC.
+
+| Timer | Next tick (AEDT, as printed) | UTC |
+|---|---|---|
+| `fire-exposure-logrotate.timer` | Fri 2026-12-18 00:00:00 | 2026-12-17 13:00Z |
+| `fire-exposure-backup.timer` | Fri 2026-12-18 02:30:00 | 2026-12-17 15:30Z |
+| `fire-exposure-offsite.timer` | Sun 2026-12-20 16:11:00 | 2026-12-20 05:11Z |
+| `fire-exposure-restore-test.timer` | Fri 2027-01-01 00:00:00 | 2026-12-31 13:00Z |
+
+The offsite tick matches the one recorded after the st-191c install. The reading was taken at 05:45Z, which is 16:45 AEDT.
+
+### Restore test
+
+- **Run.** The installed `restore-test.sh` ran with no argument, so it used the newest local dump, `2026-12-17.dump`. It started at 05:45:35Z, ended at 05:45:58Z (about 23 s) and exited 0.
+- **Basis.** The first line was `restore-test: dump 2026-12-17.dump, expected counts basis sidecar`.
+- **Tolerated errors.** It tolerated 4 pg_restore errors, all of which mention `ref` (one missing relation `ref.building_version` and three foreign keys on the missing schema `ref`).
+- **Compared.** It compared 10 tables with 0 DIFF lines, and every row printed OK. Expected and restored counts were equal in each: `core.hotspot` 437968, `core.hotspot_slice` 1182, `mart.exposure_computed` 398, `mart.exposure_daily` 41428, `mart.exposure_history` 88214, `mart.exposure_history_version` 766, `meta.fetch_log` 1539, `meta.run` 1908, `meta.schema_migrations` 12 and `meta.verify` 0.
+- **Final line.** `restore-test: PASS dump 2026-12-17.dump, basis sidecar, 10 tables`.
+- **Scratch database.** After the run the count of `exposure_restore_test` was 0 rows in pg_database.
+
+### Off-site restore
+
+No new download ran. The evidence for the off-site restore is the section [Off-site sync shipped, first copy confirmed and restored](#2026-12-17-off-site-sync-shipped-first-copy-confirmed-and-restored) of story st-191c, which restored `curated/pgdump/2026-12-09.dump` from the bucket. `docs/runbooks/restore-offsite.md` already links that section under Last exercised and is unchanged.
+
+### Deviations and observations
+
+- **One-shot checks.** Each check ran once and none was repeated. Reviewers read these readings and do not repeat a check.
+- **Not done.** There was no ship, no manual partition run, no manual site run, no CloudFront invalidation and no change to the backup bucket.
+- **Deployed release.** The deployed release is the one shipped on 2026-12-09, so the dry-run sha is not the running release. A later ship of main would carry the commits since then.
+- **Otherwise.** There were no deviations. Every check passed.
+
+### Acceptance criteria
+
+1. This section is the one new section after the previous last section, and it records the clock times, the no-run check, the dry-run sha, exit code 0 and 9 planned lines, the four timer names with next ticks, and the restore-test PASS line with 10 tables and 0 DIFF lines: Met.
+2. The Last exercised sections of `docs/runbooks/ship.md` and `docs/runbooks/restore-local.md` carry 2026-12-17 and link this section, and `docs/runbooks/restore-offsite.md` links the st-191c section: Met.
+3. `tests/test_runbooks_exercised_records.py` pins the heading once and in order, the facts above and the three Last exercised links: Met.
+4. `docs/walkthroughs/68-runbooks-exercised.md` has the four walkthrough H2 headings: Met.
+5. `scripts/scan-identity` and `scripts/scan-identity --history` print nothing, and the records test, the runbooks test and the lint gate pass: Met. The full suite ran once in the build runner's final verification and gave 1883 passed, 1 skipped and 3 deselected; ruff check, ruff format --check and mypy were clean.

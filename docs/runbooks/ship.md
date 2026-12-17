@@ -98,4 +98,4 @@ See [rollback](rollback.md). Migrations are forward-only, so a schema change is 
 
 ## Last exercised
 
-2026-12-07. The ship is in [Hotspots conflict fix shipped and 2026-12-04 loaded](../ops-log.md#2026-12-08-hotspots-conflict-fix-shipped-and-2026-12-04-loaded) (ship run at 13:37Z). The `deploy/backup/install.sh` run is in [Nightly backups and restore test](../ops-log.md#2026-11-22-nightly-backups-and-restore-test).
+2026-12-17. The dry run of `deploy/ship.sh --dry-run <sha>` (exit 0, 9 lines) is in [Runbook checks exercised](../ops-log.md#2026-12-17-runbook-checks-exercised). The last real ship is in [Off-site sync shipped, first copy confirmed and restored](../ops-log.md#2026-12-17-off-site-sync-shipped-first-copy-confirmed-and-restored) (2026-12-09), and the readings of 2026-12-17 show that release is still the deployed one. The `deploy/backup/install.sh` run is in [Nightly backups and restore test](../ops-log.md#2026-11-22-nightly-backups-and-restore-test).

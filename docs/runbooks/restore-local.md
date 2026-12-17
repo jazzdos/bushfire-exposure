@@ -128,4 +128,4 @@ Part A leaves no state. Part B has no undo, so take a fresh `pg_dump` first if t
 
 ## Last exercised
 
-2026-11-22, see [Nightly backups and restore test](../ops-log.md#2026-11-22-nightly-backups-and-restore-test). That is the restore test of Part A. The disaster restore has not been run.
+2026-12-17, see [Runbook checks exercised](../ops-log.md#2026-12-17-runbook-checks-exercised). That is the restore test of Part A on the newest local dump. The earlier record is [Nightly backups and restore test](../ops-log.md#2026-11-22-nightly-backups-and-restore-test). The disaster restore has not been run.
