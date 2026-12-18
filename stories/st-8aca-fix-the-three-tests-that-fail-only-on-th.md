@@ -45,5 +45,6 @@ Verified in the worktree .worktrees/st-8aca: tests/conftest.py has no typer impo
 ## Implementation Notes
 
 - 2026-12-17T10:07:56.568Z: How the shellcheck 0.9.0 check ran on 2026-12-17: docker run --rm -v <dir>:/mnt:ro koalaman/shellcheck:v0.9.0 -x -P SCRIPTDIR /mnt/restore-test.sh, using the native arm64 image (pull with --platform linux/arm64; the amd64 image is killed under QEMU with exit 137), and with <dir> under the home folder (the worktree's deploy/backup works) because Colima does not mount the scratchpad under /private/tmp (exit 2, file not found). Colima and fire-exposure-testdb are already running; do not restart them.
+- 2026-12-17T11:30:19.024Z: CI after merge: main pushed 4e9ae7f..4797ffe on 2026-12-17 about 11:00Z. GitHub Actions tests run 50037164173 and identity-scan run 50037164202 (the first run of the new workflow) both completed with success on 4797ffe. The earlier failing run was 50018338494 on 4e9ae7f.
 
 ## Questions
