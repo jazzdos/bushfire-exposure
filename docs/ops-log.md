@@ -1500,3 +1500,62 @@ The planner checked whether the release 28d39d3 still runs against the schema af
 3. `current`, the container sha, the four containers, the code location and the schedules and sensors are as expected: Met. `current` points at `releases/e128a01f261564246f744187a01ea89b57fe6da0`, `FIRE_EXPOSURE_GIT_SHA` equals it, the four containers are up with code and PostGIS healthy, the location is LOADED with 0 runs in progress, and the schedules and sensors are as before.
 4. This section, walkthrough 84 and the records test: Met. The files are `docs/walkthroughs/84-main-shipped-2026-12-17.md` and `tests/test_main_shipped_records.py`.
 5. The gates and the identity scans: Met. The records test, the runbooks tests and the architecture test pass, ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing. The full pytest run gave 1933 passed, 1 skipped and 3 deselected.
+
+## 2026-12-18 First daily run after the 2026-12-17 ship
+
+Story st-4819 confirms the first daily run after the ship of `e128a01f261564246f744187a01ea89b57fe6da0` (2026-12-17, 08:22:05Z to 08:22:20Z, migrations 7201 and 7301). It closes the open acceptance criterion 4 of st-3975, the check of the published `data/postal_areas.geojson`, which waited for this run because the site is published only by the `site_after_daily` sensor. It also checks, under a real daily run, that the append-only triggers of migration 7201 (`fetch_log_no_change`, `fetch_log_no_truncate`, `verify_no_change` and `verify_no_truncate`, which raise `meta.<table> is append only`) do not stop the pipeline's inserts into `meta.fetch_log`. Every reading was read-only and made once, with no retry. The readings were made at 04:33:53Z by the luminosity clock, inside 04:30Z to 15:00Z, with no Dagster run in progress. There was no manual partition run, no manual site run, no CloudFront invalidation and no change to either bucket. Times are UTC by the luminosity clock. No tracked code changed in this story.
+
+### Clock and preflight
+
+- **Clock.** `date -u` on luminosity read `Fri 18 Dec 04:33:53 UTC 2026`, inside 04:30Z to 15:00Z.
+- **Runs in progress.** A Dagster GraphQL runs query at 04:34Z, filtered to the statuses STARTED, QUEUED, STARTING, NOT_STARTED, MANAGED and CANCELING, returned 0 runs.
+- **Method.** The Dagster readings used GraphQL on the webserver's own loopback address, from inside the webserver container. The Postgres readings ran `psql` in the PostGIS container with `PGOPTIONS=-cdefault_transaction_read_only=on`. The public site was fetched once with `curl`. No run was started, no AWS command was run and no secret was printed or saved.
+
+### Daily run
+
+The first `daily_refresh` tick after the ship was on 2026-12-18 at about 02:17Z. It created five `daily_assets` runs, one for each partition from 2026-12-13 to 2026-12-17, each tagged with the schedule name `daily_refresh`. All five were SUCCESS.
+
+| Partition | Run id | Status | Start | End | Checks | Passed |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-13 | `eb0c22e3-974b-43fd-a234-13814921d0ba` | SUCCESS | 02:17:07Z | 02:18:48Z | 8 | 8 |
+| 2026-12-14 | `a60f3986-2a80-47ef-9984-0b6cbc6644d2` | SUCCESS | 02:17:10Z | 02:18:50Z | 8 | 8 |
+| 2026-12-15 | `693fdf59-8db3-4ab7-9696-1813a901fee4` | SUCCESS | 02:18:53Z | 02:20:14Z | 8 | 8 |
+| 2026-12-16 | `f555381c-894e-4986-86dd-bf130664df0b` | SUCCESS | 02:18:56Z | 02:20:19Z | 8 | 8 |
+| 2026-12-17 | `29467ea2-01e8-4f36-8831-fc35bda3ffdf` | SUCCESS | 02:20:21Z | 02:21:12Z | 8 | 7 |
+
+- **Asset checks.** Each run logged 8 `AssetCheckEvaluationEvent` events, 40 in all. 39 had success true. The one with success false is the advisory check `low_buildings_per_dwelling` of the 2026-12-17 run, severity WARN, with 2 violating rows. It is advisory by design (docs/architecture.md lists it as advisory), so it does not fail the run, and no blocking check failed.
+- **Errors.** Each of the five runs had 0 events at level ERROR, and 0 event messages containing the text `append only`.
+
+### Site publish run
+
+- **Run.** The `site_job` run `1368c180-251e-40d0-90de-40c9ab1816d0` was requested by the `site_after_daily` sensor (the run's sensor tag), after the last daily run ended. Its status was SUCCESS, it started at 02:22:31Z and ended at 02:22:41Z, and it published `data/postal_areas.geojson`.
+- **Events and checks.** The run logged 18 events: 0 at level ERROR, 0 containing `append only`, and 0 asset check evaluations. The job has no asset checks.
+- **Earlier runs.** The same pattern is visible on the two days before: a `site_job` run requested by `site_after_daily` at about 02:25Z on 2026-12-17 and at about 02:23Z on 2026-12-16, both SUCCESS.
+
+### Fetch log and triggers
+
+- **New rows.** 15 rows were added to `meta.fetch_log` after 2026-12-17 08:22:20Z, the end of the ship. The first `fetched_at` was 2026-12-18 02:17:24Z and the last was 02:20:28Z.
+- **Datasets.** Each of `firms_modis_nrt`, `firms_viirs_noaa20_nrt` and `firms_viirs_noaa21_nrt` has 5 of the new rows, one for each partition.
+- **Run id column.** `meta.fetch_log.run_id` holds the id of the pipeline run in `meta.run`, not the Dagster run id (the comment in migration 1101 says so), so 0 of the 15 rows carry one of the five Dagster run ids above. A join to `meta.run` shows that the 15 rows belong to five `daily` runs, one for each partition from 2026-12-13 to 2026-12-17, each with status `succeeded` and 3 rows (one for each dataset).
+- **Only inserts.** `max(id)` and `count(*)` of `meta.fetch_log` were both 1569, so the ids run without a gap and no row has been removed. The rows were inserted only: none was updated, deleted or truncated.
+- **Triggers.** `pg_trigger` for `meta.fetch_log` and `meta.verify` lists `fetch_log_no_change`, `fetch_log_no_truncate`, `verify_no_change` and `verify_no_truncate`, and nothing else that is not internal.
+- **Append-only errors.** 0 events at level ERROR and 0 messages containing `append only` in the logs of the five daily runs and the site run.
+
+### Public site
+
+- **Fetch.** One `curl` of `data/postal_areas.geojson` on the public CloudFront domain recorded in the README returned HTTP 200 with the content type `application/geo+json`. The domain is account-specific and is not written here.
+- **Content.** The file is a FeatureCollection of 385 features. The geometry types are Polygon and MultiPolygon. The union of property keys over all features is `poa_code_2021` only, and every feature has exactly that one property. The 385 `poa_code_2021` values are all distinct, from 0872 to 6770.
+- **Match.** `ref.postal_area` has 385 rows (`poa_code_2021` from 0872 to 6770). The 385 features equal the 385 rows, and the sorted sets of codes are identical: match.
+
+### Deviations and observations
+
+- **Fetch log run id.** The planned query that matched `meta.fetch_log.run_id` to the Dagster run ids found 0 rows, because the column holds the `meta.run` id. The match was made through `meta.run` instead, as above. This is a property of the schema and not a fault in the run.
+- **Advisory check.** `low_buildings_per_dwelling` reported 2 violating rows on the 2026-12-17 partition. It is a WARN-severity advisory check, the run is SUCCESS and the blocking checks passed. No action was taken.
+- **Otherwise.** The runs, the triggers and the public file are as expected. There was no manual partition run, no manual site run, no CloudFront invalidation and no bucket change.
+
+### Acceptance criteria
+
+1. The first `daily_refresh` run after the ship and the site publish run after it are SUCCESS with asset checks recorded, and the run wrote `meta.fetch_log` rows with no append-only trigger error: Met. All five daily runs and the `site_job` run are SUCCESS, the 40 asset checks are recorded (39 passed, 1 advisory WARN), 15 new `meta.fetch_log` rows were inserted, and there are 0 ERROR events and 0 `append only` messages.
+2. `data/postal_areas.geojson` is served with HTTP 200 with one feature per `ref.postal_area` row and the property `poa_code_2021` only: Met. HTTP 200, 385 features for 385 rows, the same code sets, and `poa_code_2021` is the only property.
+3. This section, walkthrough 85 and the records test exist: Met. The files are `docs/walkthroughs/85-first-run-after-ship.md` and `tests/test_first_run_after_ship_records.py`.
+4. `uv run pytest -q`, the lint gate and both scan-identity commands pass: Met. The full pytest run gave 1999 passed, 1 skipped and 3 deselected. ruff check, ruff format --check and mypy are clean, and `scripts/scan-identity` and `scripts/scan-identity --history` printed nothing.
