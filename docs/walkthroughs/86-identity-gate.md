@@ -30,6 +30,8 @@ Expected: the tests pass, `--branch` exits 0, and `scripts/scan-identity` and bo
 
 `--all` exits 1 and reports 152 hits in the existing tree. By category: 114 loopback-address literals, 14 any-address literals, 22 Linux home-prefix paths and 2 angle-bracket placeholders after the macOS users prefix. The 152 matches the count measured at 4e9ae7f. They sit in docs, stories, tests, deploy files and `scripts/db-up`. Follow-up story st-ec2b holds them.
 
+Story st-ec2b changed this count; see [walkthrough 87](87-identity-tree-hits.md).
+
 ## Likely questions
 
 - **Why does `--all` report hits while the gate passes?** `--all` scans every tracked file. `--branch` scans only lines added since the merge base with main, so hits already in the tree do not block a story. Clearing them is st-ec2b, which also holds the owner decision on whether to clear or record them.

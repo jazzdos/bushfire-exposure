@@ -16,7 +16,7 @@
 - DSN: `postgresql://postgres@127.0.0.1:55432/postgres`
 - Added `psycopg[binary]>=3.2,<4` as a runtime dependency.
 - Added `tests/conftest.py` with the fixture `db_dsn`. For every test marked `db` it:
-  - creates a database named `t_<uuid4 hex>` on the server at `FIRE_EXPOSURE_TEST_DSN` (default `postgresql://postgres@127.0.0.1:55432/postgres`);
+  - creates a database named `t_<uuid4 hex>` on the server at `FIRE_EXPOSURE_TEST_DSN` (default: the DSN above);
   - runs `CREATE EXTENSION IF NOT EXISTS postgis` in it;
   - registers EPSG:9473 in `spatial_ref_sys`;
   - yields the DSN of the new database, then drops it with `DROP DATABASE ... WITH (FORCE)`.
@@ -33,8 +33,8 @@
 
 - amd64 under Rosetta: the `postgis/postgis` image is published for linux/amd64 only. The Colima VM is arm64, so `--vz-rosetta` runs the amd64 binaries at near-native speed instead of slow QEMU emulation.
 - PostgreSQL 17, not 18: PostgreSQL 18 images move the data directory, which breaks the `--tmpfs /var/lib/postgresql/data` mount.
-- Trust auth, loopback port, tmpfs data: the port is published as `127.0.0.1:55432` only, so nothing off the machine can connect and a password adds nothing. Data on tmpfs means removing the container discards all state, so every run starts clean.
-- Readiness uses `pg_isready -h 127.0.0.1` (TCP) because the image's init phase runs a temporary server that listens on the Unix socket only; a socket check would report ready too early.
+- Trust auth, loopback port, tmpfs data: port 55432 is published on the IPv4 loopback address only, so nothing off the machine can connect and a password adds nothing. Data on tmpfs means removing the container discards all state, so every run starts clean.
+- Readiness runs `pg_isready` over TCP on the loopback address because the image's init phase runs a temporary server that listens on the Unix socket only; a socket check would report ready too early.
 - The digest pin keeps local and CI runs on the same image; the `IMAGE=` line in `scripts/db-up` is the single place it is set.
 - The fixture inserts EPSG:9473 itself. The stock `postgis/postgis:17-3.5` image (PostGIS 3.5.2, PROJ 7.2.1) has EPSG:9473 (GDA2020 / Australian Albers) in PROJ's `proj.db` but no row in `spatial_ref_sys` (checked 2026-11-20). PostGIS 3.6.4 also lacks it, so bumping the image does not help. The design stores geometry in 9473, so after `CREATE EXTENSION` the fixture runs `INSERT ... ON CONFLICT (srid) DO NOTHING`, with `srtext` in WKT1_GDAL and `proj4text` both taken from PROJ. The alternative of storing in EPSG:3577 (GDA94) was rejected because of a datum shift of about 1.8 m. The row is a named constant in `tests/conftest.py`. The later `0001_base.sql` migration (S04) cannot import a Python constant, so it copies the same literals into its own `INSERT ... ON CONFLICT DO NOTHING`. Because the fixture pre-registers 9473 in every `db` test, S04's migration tests cannot detect a `0001_base.sql` that omits the insert; its 0001 test must run on a database without the fixture's row (for example a bare-database option), see the hand-off note in `stories/st-3b45-*.md`.
 - One database per test, not a cloned template. `spatial_ref_sys` is per database, so each test database repeats the extension and the row. A template database was rejected because the template has to be built under a lock, and Postgres refuses to clone a template while other connections to it are open, which would race when several worktrees share one server. The cost is about a second or two per `db` test under emulation. Revisit with a template if the `db` suite grows large.

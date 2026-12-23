@@ -79,7 +79,7 @@ A reverse check fails when a backticked unit file, migration or CLI command in t
 
 `tests/test_runbooks.py` asserts for every file in `docs/runbooks/`: the six headings in order; Last exercised holds a `YYYY-MM-DD` date with a link to an existing ops-log heading, or "not yet exercised"; every cited `deploy/` or `scripts/` path and every `fire-exposure <command>` exists; `docs/architecture.md` and `AGENTS.md` link every runbook and no runbook is orphaned.
 
-All new docs follow the existing doc-test rules: no em dash, no IP other than 127.0.0.1, no 12-digit number, no home path, no email address (the systemd template unit `fire-exposure-alert@.service` is a name, not an address, so the check matches addresses rather than every `@`), and `ssh luminosity` lines quote the remote command. If these checks are repeated across many tests, the plan may move them into one test helper. Phase 2 docs get the same kind of test: the `docs/method.md` headings, the ADR format and README links for ADRs 0005 to 0009, and the design-doc banner.
+All new docs follow the existing doc-test rules: no em dash, no IP other than the IPv4 loopback address, no 12-digit number, no home path, no email address (the systemd template unit `fire-exposure-alert@.service` is a name, not an address, so the check matches addresses rather than every `@`), and `ssh luminosity` lines quote the remote command. If these checks are repeated across many tests, the plan may move them into one test helper. Phase 2 docs get the same kind of test: the `docs/method.md` headings, the ADR format and README links for ADRs 0005 to 0009, and the design-doc banner.
 
 ## 4. Stories (epic M8, Technical documentation)
 

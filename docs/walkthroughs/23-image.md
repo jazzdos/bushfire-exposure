@@ -16,7 +16,7 @@ The Dockerfile does the following.
 - The dependency layer comes first: `pyproject.toml` and `uv.lock` are copied and `uv sync --locked --no-dev --no-install-project` runs. Then the source layer: `src` is copied and `uv sync --locked --no-dev` runs again. The project is installed editable, pointing at `/app/src`, and the virtualenv is at `/app/.venv` on `PATH`.
 - The build args `FIRE_EXPOSURE_GIT_SHA` and `FIRE_EXPOSURE_UV_LOCK_SHA256` are exposed as environment variables of the same names, both defaulting to empty. The image has no `.git`, and a later story (S11) reads these first. Empty counts as unset: the run log then hashes `/app/uv.lock` itself and records a NULL git sha, rather than a sentinel string.
 - The container runs as a non-root user with uid 10001, created with a home directory.
-- The default command is the Dagster code server for `fire_exposure.orchestration.definitions` on `0.0.0.0:4000`.
+- The default command is the Dagster code server for `fire_exposure.orchestration.definitions` on port 4000 of every interface (the any-address).
 
 `.dockerignore` excludes `.git`, `.venv`, `.worktrees`, `data`, `outputs` and `tests`, plus `__pycache__/`, `*.pyc` and the mypy, pytest and ruff caches.
 

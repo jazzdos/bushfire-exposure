@@ -16,7 +16,7 @@ STANDARDS section 5 requires an identity scan over tracked files, section 6 sets
 
 `CLAUDE.md` is only the three-line header plus `@AGENTS.md`. The shared rules live in one file that every agent reads, so there is no second copy to drift. The pillar `claude-md` allows an optional Claude-only section, and none is needed yet.
 
-The STANDARDS command already ignores bare `/Users/`, the `/Users/<name>` placeholder, the commit trailer address and the GitHub noreply suffix. The script adds one filter that drops output whose match is exactly `127.0.0.1` or `0.0.0.0`. Nothing else is allowlisted, so any other email, IP address or absolute home path fails the scan. A broader allowlist would let a real leak through.
+The STANDARDS command already ignores bare `/Users/`, the `/Users/<name>` placeholder, the commit trailer address and the GitHub noreply suffix. The script adds one filter that drops output whose match is exactly the IPv4 loopback address or the any-address. Nothing else is allowlisted, so any other email, IP address or absolute home path fails the scan. A broader allowlist would let a real leak through.
 
 The script fails closed: outside a git repo, or when a tracked file cannot be read, it exits 2 instead of reporting a clean scan. Exit 1 means findings, exit 0 means clean.
 

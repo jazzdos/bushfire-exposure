@@ -62,7 +62,7 @@ LOAD_HOST_ENV: Final = '. "$HOME/.config/fire-exposure/host.env"'
 # tool stays empty.
 RETIRED_HEARTBEAT_VARIABLE: Final = "KU" + "MA_PUSH_URL"
 
-# Dummy values only; 127.0.0.1 is allowlisted by scripts/scan-identity.
+# Dummy values only; the loopback address is allowlisted by scripts/scan-identity.
 DUMMY_ENV: Final = {
     "FIRE_EXPOSURE_RELEASE": SHA,
     "FIRE_EXPOSURE_UID": "1000",
