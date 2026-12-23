@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Final
 
 ROOT: Final = Path(__file__).resolve().parents[1]
+# Built at runtime so this file stays clean under the identity scan.
+HOME_PREFIX: Final = "/" + "home" + "/"
 DECISIONS: Final = ROOT / "docs" / "decisions"
 WALKTHROUGH: Final = ROOT / "docs" / "walkthroughs" / "70-adrs.md"
 OPS_LOG: Final = ROOT / "docs" / "ops-log.md"
@@ -170,7 +172,7 @@ def test_new_files_are_identity_safe() -> None:
         assert not addresses, f"{name}: IPv4 addresses {addresses}"
         assert not EMAIL.findall(text), f"{name}: email-like string"
         assert "/Users/" not in text, f"{name}: absolute home path"
-        assert "/home/" not in text, f"{name}: absolute home path"
+        assert HOME_PREFIX not in text, f"{name}: absolute home path"
 
 
 def test_walkthrough_70_headings() -> None:

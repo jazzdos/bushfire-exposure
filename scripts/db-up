@@ -9,7 +9,7 @@
 #     PostgreSQL 17 is pinned because 18 images move the data directory.
 #   - The wait loop starts an exited container again once and stops at once
 #     on a second exit.
-#   - The port is bound to loopback only (127.0.0.1:55432) and auth is
+#   - The port (55432) is bound to loopback only and auth is
 #     "trust": nothing off-host can reach it, so no password is needed.
 #   - Data lives on tmpfs, so removing the container discards all state.
 #   - DSN: postgresql://postgres@127.0.0.1:55432/postgres
@@ -54,5 +54,5 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 
-echo "db-up: ${NAME} not ready after 120s (pg_isready on 127.0.0.1 failed)" >&2
+echo "db-up: ${NAME} not ready after 120s (pg_isready on loopback failed)" >&2
 exit 1
